@@ -67,7 +67,7 @@ func proposeTeamCharge(t *testing.T, m module, install, staffID, serviceID uuid.
 	t.Helper()
 	m.core.SignIn(&sale.Merchant{InstallID: install})
 	before := len(m.core.Proposals())
-	w := m.do(http.MethodPost, "/team/charges", teamChargeBody(install, staffID, serviceID, nil, 1))
+	w := m.teamCharge(install, teamChargeBody(install, staffID, serviceID, nil, 1))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("team charge: %d %s", w.Code, w.Body)
 	}
@@ -87,7 +87,7 @@ func proposeCustomerCharge(t *testing.T, m module, install, staffID, serviceID u
 	t.Helper()
 	m.core.SignIn(&sale.Merchant{InstallID: install})
 	before := len(m.core.Proposals())
-	w := m.do(http.MethodPost, "/charges", customerChargeBody(install, staffID, serviceID, tip, nil))
+	w := m.customerCharge(install, customerChargeBody(install, staffID, serviceID, tip, nil))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("customer charge: %d %s", w.Code, w.Body)
 	}

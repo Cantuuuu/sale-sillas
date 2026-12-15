@@ -134,7 +134,7 @@ func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharg
 	}
 
 	id := uuid.New()
-	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
+	proposalID, err := s.sale.ProposeFrom(ctx, sale.TeamScreen, sale.Proposal{
 		SessionToken: pass,
 		InstallID:    charge.InstallID,
 		AmountCents:  total,
@@ -232,7 +232,7 @@ func (s *Service) ProposeCustomer(ctx context.Context, pass string, charge Custo
 
 	id := uuid.New()
 	lines := []chargeLine{{Name: service.Name, PriceCents: service.PriceCents}}
-	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
+	proposalID, err := s.sale.ProposeFrom(ctx, sale.CustomerScreen, sale.Proposal{
 		SessionToken: pass,
 		InstallID:    charge.InstallID,
 		AmountCents:  service.PriceCents + charge.TipCents,
@@ -391,19 +391,81 @@ func conceptOf(service, staff string) string {
 	return string(serviceRunes) + suffix
 }
 
-func MarkPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment) error {
-	id, err := uuid.Parse(paid.Metadata["charge_id"])
-	if err != nil {
+// EventClosedOutside is the event SALE sends when the merchant closes a proposed charge as paid outside SALE.
+const EventClosedOutside = "payment.closed_outside"
+
+// EventHandlers is what this module does with each SALE event.
+func (s *Service) EventHandlers() sale.Handlers {
+	return sale.Handlers{sale.PaymentPaid: s.MarkPaid, EventClosedOutside: s.MarkClosedOutside}
+}
+
+// MarkPaid records the SALE payment on the charge it was proposed for.
+func (s *Service) MarkPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment) error {
+	id, ok := s.chargeOf(ctx, paid)
+	if !ok {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE charges SET payment_id = $3, paid_at = $4
 		WHERE id = $1 AND install_id = $2 AND paid_at IS NULL`,
 		id, paid.InstallID, paid.PaymentID, paid.PaidAt,
-	); err != nil {
+	)
+	if err != nil {
 		return fmt.Errorf("mark charge paid: %w", err)
 	}
+	if tag.RowsAffected() == 0 {
+		s.reportUnknownCharge(ctx, tx, id, paid)
+	}
 	return nil
+}
+
+// MarkClosedOutside turns a proposed charge into a cash note when the merchant says they were paid outside
+// SALE, so the commission still counts in the weekly cut. SALE does not verify this, just like the cash notes
+// the merchant writes by hand.
+func (s *Service) MarkClosedOutside(ctx context.Context, tx pgx.Tx, closed sale.Payment) error {
+	id, ok := s.chargeOf(ctx, closed)
+	if !ok {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE charges SET source = 'outside', paid_at = $3
+		WHERE id = $1 AND install_id = $2 AND paid_at IS NULL`,
+		id, closed.InstallID, closed.PaidAt,
+	)
+	if err != nil {
+		return fmt.Errorf("close charge outside SALE: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		s.reportUnknownCharge(ctx, tx, id, closed)
+	}
+	return nil
+}
+
+// chargeOf reads the charge ID the module put in the proposal metadata. A payment without it is not ours to track.
+func (s *Service) chargeOf(ctx context.Context, paid sale.Payment) (uuid.UUID, bool) {
+	raw, present := paid.Metadata["charge_id"]
+	if !present {
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		s.log.ErrorContext(ctx, "SALE event with an unreadable charge_id", "install_id", paid.InstallID, "payment_id", paid.PaymentID)
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// reportUnknownCharge makes a lost commission visible: the proposal reached SALE but its row was never saved.
+// A row that is already paid is a repeated event and is fine. Nothing about the payer is logged.
+func (s *Service) reportUnknownCharge(ctx context.Context, tx pgx.Tx, id uuid.UUID, paid sale.Payment) {
+	var exists bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM charges WHERE id = $1 AND install_id = $2)`,
+		id, paid.InstallID).Scan(&exists)
+	if err == nil && exists {
+		return
+	}
+	s.log.ErrorContext(ctx, "SALE event for a charge this module has no row for: its commission is not counted",
+		"charge_id", id, "install_id", paid.InstallID, "payment_id", paid.PaymentID, "lookup_error", err)
 }
 
 func normalizeNickname(value string) (string, error) {

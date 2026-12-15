@@ -59,7 +59,7 @@ func run(log *slog.Logger, args []string) error {
 		return err
 	}
 	module := sillas.New(db, client, origins, log)
-	events, err := sale.Receiver(db, log, manifest.ID, secret, sale.Handlers{sale.PaymentPaid: sillas.MarkPaid})
+	events, err := sale.Receiver(db, log, manifest.ID, secret, module.EventHandlers())
 	if err != nil {
 		return err
 	}

@@ -117,14 +117,14 @@ test("capturas del módulo", async ({ browser, page }) => {
   await cashForm.getByRole("radio", { name: /^Corte ·/ }).check();
   await cashForm.getByLabel("Propina en pesos").fill("30");
   await cashForm.getByRole("button", { name: "Guardar", exact: true }).click();
-  await expect(cashScreen.getByText("$210.00 anotados en efectivo", { exact: true })).toBeVisible();
+  await expect(cashScreen.getByText("$210.00 fuera de SALE", { exact: true })).toBeVisible();
   await cashOwner.close();
 
   const cutPhone = await browser.newPage();
   await openMerchantScreen(cutPhone, "sillas");
   await capture(cutPhone, "merchant-corte", 390, async (screen) => {
     await expect(screen.getByText("2 cobros · $380.00 con SALE", { exact: true })).toBeVisible();
-    await expect(screen.getByText("$210.00 anotados en efectivo", { exact: true })).toBeVisible();
+    await expect(screen.getByText("$210.00 fuera de SALE", { exact: true })).toBeVisible();
   });
   await cutPhone.close();
 

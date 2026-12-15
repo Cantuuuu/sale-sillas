@@ -121,7 +121,7 @@ func TestCustomerChargeUsesServerPriceAndStoresTipSeparately(t *testing.T) {
 	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
 	setTips(t, m, install, []int64{2000, 3000, 5000})
 
-	w := m.do(http.MethodPost, "/charges", customerChargeBody(install, staffID, serviceID, 2000, nil))
+	w := m.customerCharge(install, customerChargeBody(install, staffID, serviceID, 2000, nil))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("customer charge: %d %s", w.Code, w.Body)
 	}
@@ -172,7 +172,7 @@ func TestCustomerChargeRejectsInvalidTip(t *testing.T) {
 	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
 	setTips(t, m, install, []int64{2000})
 
-	w := m.do(http.MethodPost, "/charges", customerChargeBody(install, staffID, serviceID, 3000, nil))
+	w := m.customerCharge(install, customerChargeBody(install, staffID, serviceID, 3000, nil))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Revisa la propina.") {
 		t.Fatalf("invalid tip: %d %s", w.Code, w.Body)
 	}
@@ -187,14 +187,14 @@ func TestCustomerChargeRejectsTipWithoutConfiguredAmounts(t *testing.T) {
 	staffID := m.addStaff(t, install, `{"nickname":"Lupita","percent":45}`)
 	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
 
-	w := m.do(http.MethodPost, "/charges", customerChargeBody(install, staffID, serviceID, 2000, nil))
+	w := m.customerCharge(install, customerChargeBody(install, staffID, serviceID, 2000, nil))
 	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "Revisa la propina.") {
 		t.Fatalf("unconfigured tip: %d %s", w.Code, w.Body)
 	}
 	if got := len(m.core.Proposals()); got != 0 {
 		t.Fatalf("%d invalid customer charges reached SALE", got)
 	}
-	w = m.do(http.MethodPost, "/charges", customerChargeBody(install, staffID, serviceID, 0, nil))
+	w = m.customerCharge(install, customerChargeBody(install, staffID, serviceID, 0, nil))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("no-tip customer charge: %d %s", w.Code, w.Body)
 	}
@@ -207,7 +207,7 @@ func TestCustomerChargeRejectsExtras(t *testing.T) {
 	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
 	extraID := m.addService(t, install, `{"name":"Cera","price_cents":2500,"kind":"extra"}`)
 
-	w := m.do(http.MethodPost, "/charges", customerChargeBody(install, staffID, serviceID, 0, []uuid.UUID{extraID}))
+	w := m.customerCharge(install, customerChargeBody(install, staffID, serviceID, 0, []uuid.UUID{extraID}))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("customer extras: %d %s", w.Code, w.Body)
 	}
@@ -232,10 +232,10 @@ func TestCustomerChargeRequiresActiveStaffAndService(t *testing.T) {
 	if w := m.do(http.MethodDelete, "/settings/services/"+inactiveService.String(), ""); w.Code != http.StatusNoContent {
 		t.Fatalf("deactivate service: %d %s", w.Code, w.Body)
 	}
-	if w := m.do(http.MethodPost, "/charges", customerChargeBody(install, inactiveStaff, serviceID, 2000, nil)); w.Code != http.StatusConflict {
+	if w := m.customerCharge(install, customerChargeBody(install, inactiveStaff, serviceID, 2000, nil)); w.Code != http.StatusConflict {
 		t.Errorf("charged with inactive staff: %d %s", w.Code, w.Body)
 	}
-	if w := m.do(http.MethodPost, "/charges", customerChargeBody(install, activeStaff, inactiveService, 2000, nil)); w.Code != http.StatusConflict {
+	if w := m.customerCharge(install, customerChargeBody(install, activeStaff, inactiveService, 2000, nil)); w.Code != http.StatusConflict {
 		t.Errorf("charged with inactive service: %d %s", w.Code, w.Body)
 	}
 	if got := len(m.core.Proposals()); got != 0 {

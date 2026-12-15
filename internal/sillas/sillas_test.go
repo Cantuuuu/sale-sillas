@@ -1,6 +1,7 @@
 package sillas_test
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -25,22 +26,34 @@ type module struct {
 	db     *pgxpool.Pool
 	sillas *sillas.Service
 	routes *http.ServeMux
+	logs   *bytes.Buffer
 }
 
 func newModule(t *testing.T) module {
 	t.Helper()
 	db, core := saletest.DB(t, migrations.FS), saletest.NewCore(t)
 	origins := sale.Origins{Customer: "https://sale.example", Team: "https://cobros.example", Merchant: "https://negocio.example"}
-	service := sillas.New(db, core.Client(t, "sillas"), origins, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	logs := &bytes.Buffer{}
+	service := sillas.New(db, core.Client(t, "sillas"), origins, slog.New(slog.NewTextHandler(logs, nil)))
 	routes := http.NewServeMux()
 	service.Routes(routes)
-	return module{core: core, db: db, sillas: service, routes: routes}
+	return module{core: core, db: db, sillas: service, routes: routes, logs: logs}
 }
 
 func (m module) do(method, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	m.routes.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return w
+}
+
+func (m module) teamCharge(install uuid.UUID, body string) *httptest.ResponseRecorder {
+	m.core.SignInTeam(&sale.Team{InstallID: install})
+	return m.do("POST", "/team/charges", body)
+}
+
+func (m module) customerCharge(install uuid.UUID, body string) *httptest.ResponseRecorder {
+	m.core.OpenAsCustomer(&sale.Customer{InstallID: install})
+	return m.do("POST", "/charges", body)
 }
 
 func (m module) addStaff(t *testing.T, install uuid.UUID, body string) uuid.UUID {
@@ -77,7 +90,7 @@ func createdID(t *testing.T, w *httptest.ResponseRecorder) uuid.UUID {
 func (m module) receiver(t *testing.T) http.Handler {
 	t.Helper()
 	receiver, err := sale.Receiver(m.db, slog.New(slog.NewTextHandler(io.Discard, nil)), "sillas", saletest.Secret,
-		sale.Handlers{sale.PaymentPaid: sillas.MarkPaid})
+		m.sillas.EventHandlers())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +173,7 @@ func TestTeamChargeUsesServerPricesAndCopiesCommission(t *testing.T) {
 	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
 	extraID := m.addService(t, install, `{"name":"Cera","price_cents":2500,"kind":"extra"}`)
 
-	w := m.do("POST", "/team/charges", teamChargeBody(install, staffID, serviceID, []uuid.UUID{extraID}, 1))
+	w := m.teamCharge(install, teamChargeBody(install, staffID, serviceID, []uuid.UUID{extraID}, 1))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("charge: %d %s", w.Code, w.Body)
 	}
@@ -255,7 +268,7 @@ func TestPaymentPaidIsIdempotentAndKeepsTheProposedTotal(t *testing.T) {
 	install := uuid.New()
 	staffID := m.addStaff(t, install, `{"nickname":"Beto","percent":50}`)
 	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
-	w := m.do("POST", "/team/charges", teamChargeBody(install, staffID, serviceID, nil, 1))
+	w := m.teamCharge(install, teamChargeBody(install, staffID, serviceID, nil, 1))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("charge: %d %s", w.Code, w.Body)
 	}
@@ -319,15 +332,15 @@ func TestInactiveStaffAndServicesCannotBeCharged(t *testing.T) {
 			t.Errorf("inactive item appears in public catalog: %s", catalog.Body)
 		}
 	}
-	if w := m.do("POST", "/team/charges", teamChargeBody(install, staffID, serviceID, nil, 0)); w.Code != http.StatusConflict {
+	if w := m.teamCharge(install, teamChargeBody(install, staffID, serviceID, nil, 0)); w.Code != http.StatusConflict {
 		t.Errorf("inactive staff was charged: %d %s", w.Code, w.Body)
 	}
 
 	staffID = m.addStaff(t, install, `{"nickname":"Lupita","percent":45}`)
-	if w := m.do("POST", "/team/charges", teamChargeBody(install, staffID, inactiveServiceID, nil, 0)); w.Code != http.StatusConflict {
+	if w := m.teamCharge(install, teamChargeBody(install, staffID, inactiveServiceID, nil, 0)); w.Code != http.StatusConflict {
 		t.Errorf("inactive service was charged: %d %s", w.Code, w.Body)
 	}
-	if w := m.do("POST", "/team/charges", teamChargeBody(install, staffID, serviceID, []uuid.UUID{extraID}, 0)); w.Code != http.StatusConflict {
+	if w := m.teamCharge(install, teamChargeBody(install, staffID, serviceID, []uuid.UUID{extraID}, 0)); w.Code != http.StatusConflict {
 		t.Errorf("inactive extra was charged: %d %s", w.Code, w.Body)
 	}
 	if got := len(m.core.Proposals()); got != 0 {
@@ -416,10 +429,10 @@ func TestCatalogLimitsAndChargeExtraLimit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if w := m.do("POST", "/team/charges", teamChargeBody(otherInstall, staffID, serviceID, extras[:5], 0)); w.Code != http.StatusCreated {
+	if w := m.teamCharge(otherInstall, teamChargeBody(otherInstall, staffID, serviceID, extras[:5], 0)); w.Code != http.StatusCreated {
 		t.Errorf("five extras should be allowed: %d %s", w.Code, w.Body)
 	}
-	if w := m.do("POST", "/team/charges", teamChargeBody(otherInstall, staffID, serviceID, extras, 0)); w.Code != http.StatusBadRequest {
+	if w := m.teamCharge(otherInstall, teamChargeBody(otherInstall, staffID, serviceID, extras, 0)); w.Code != http.StatusBadRequest {
 		t.Errorf("six extras should be rejected: %d %s", w.Code, w.Body)
 	}
 }

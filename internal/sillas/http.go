@@ -13,8 +13,8 @@ import (
 func (s *Service) Routes(mux *http.ServeMux) {
 	s.registerScreens(mux)
 	mux.HandleFunc("GET /catalog", s.catalog)
-	mux.HandleFunc("POST /charges", s.proposeCustomer)
-	mux.HandleFunc("POST /team/charges", s.proposeTeam)
+	mux.HandleFunc("POST /charges", s.sale.AsCustomer(s.log, s.proposeCustomer))
+	mux.HandleFunc("POST /team/charges", s.sale.AsTeam(s.log, s.proposeTeam))
 	mux.HandleFunc("GET /settings/staff", s.sale.AsMerchant(s.log, s.readStaff))
 	mux.HandleFunc("POST /settings/staff", s.sale.AsMerchant(s.log, s.addStaff))
 	mux.HandleFunc("PUT /settings/staff/{id}", s.sale.AsMerchant(s.log, s.updateStaff))
@@ -359,7 +359,7 @@ func (s *Service) catalog(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Service) proposeCustomer(w http.ResponseWriter, r *http.Request) {
+func (s *Service) proposeCustomer(w http.ResponseWriter, r *http.Request, customer sale.Customer) {
 	var in struct {
 		InstallID uuid.UUID   `json:"install_id"`
 		StaffID   uuid.UUID   `json:"staff_id"`
@@ -379,7 +379,7 @@ func (s *Service) proposeCustomer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proposalID, err := s.ProposeCustomer(r.Context(), sale.Pass(r), CustomerCharge{
-		InstallID: in.InstallID,
+		InstallID: customer.InstallID,
 		StaffID:   in.StaffID,
 		ServiceID: in.ServiceID,
 		TipCents:  *in.TipCents,
@@ -399,11 +399,13 @@ func (s *Service) proposeCustomer(w http.ResponseWriter, r *http.Request) {
 	sale.ReplyProposal(w, s.log, proposalID, err)
 }
 
-func (s *Service) proposeTeam(w http.ResponseWriter, r *http.Request) {
+func (s *Service) proposeTeam(w http.ResponseWriter, r *http.Request, team sale.Team) {
 	var charge TeamCharge
 	if !sale.ReadJSON(w, r, &charge) {
 		return
 	}
+	// The install comes from the verified pass, never from the request body.
+	charge.InstallID = team.InstallID
 	proposalID, err := s.ProposeTeam(r.Context(), sale.Pass(r), charge)
 	if errors.Is(err, ErrInvalidCharge) {
 		sale.ReplyError(w, http.StatusBadRequest, "Revisa el servicio y sus extras.")

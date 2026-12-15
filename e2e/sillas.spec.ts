@@ -7,6 +7,7 @@ import {
   openCustomerScreen,
   openMerchantScreen,
   openTeamScreen,
+  pay,
   payAsTeam,
 } from "./sale";
 
@@ -80,9 +81,39 @@ async function ensureService(settings: FrameLocator) {
   await expect(row).toContainText("$180.00");
 }
 
-async function captureScreen(page: Page, name: string) {
+async function ensureLupita(settings: FrameLocator) {
+  const list = settings.getByRole("list", { name: "Personas" });
+  const active = list.getByRole("button", { name: "Desactivar Lupita", exact: true });
+  await keepOneActive(active);
+  if (!(await active.count())) {
+    await settings.getByLabel("Apodo", { exact: true }).fill("Lupita");
+    await settings.getByLabel("Comisión (%)", { exact: true }).fill("45");
+    await settings.getByRole("button", { name: "Agregar persona" }).click();
+    await expect(active).toHaveCount(1);
+    return;
+  }
+  const row = list
+    .locator('li:has(button[data-action="deactivate"])')
+    .filter({ hasText: /^Lupita ·/ });
+  await row.getByRole("button", { name: "Editar Lupita", exact: true }).click();
+  await row.getByLabel("Apodo de Lupita", { exact: true }).fill("Lupita");
+  await row.getByLabel("Comisión de Lupita (%)", { exact: true }).fill("45");
+  await row.getByRole("button", { name: "Guardar", exact: true }).click();
+  await expect(row).toContainText("Lupita · 45%");
+}
+
+async function ensureTips(settings: FrameLocator) {
+  await settings.getByLabel("Monto 1 en pesos").fill("20");
+  await settings.getByLabel("Monto 2 en pesos").fill("30");
+  await settings.getByLabel("Monto 3 en pesos").fill("50");
+  await settings.getByRole("button", { name: "Guardar propinas" }).click();
+  await expect(settings.getByRole("status")).toHaveText("Guardado.");
+}
+
+async function captureScreen(page: Page, name: string, prepare?: (screen: Page) => Promise<void>) {
   const url = await page.locator("iframe").getAttribute("src");
   await page.goto(String(url));
+  await prepare?.(page);
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.screenshot({
@@ -90,6 +121,16 @@ async function captureScreen(page: Page, name: string) {
       fullPage: true,
     });
   }
+}
+
+async function captureScreenAt(page: Page, name: string, width: number) {
+  const url = await page.locator("iframe").getAttribute("src");
+  await page.goto(String(url));
+  await page.setViewportSize({ width, height: 844 });
+  await page.screenshot({
+    path: resolve(shotsDirectory, `${name}-${width}.png`),
+    fullPage: true,
+  });
 }
 
 test("the owner adds Beto and Corte, then the team gets paid", async ({ page, browser }) => {
@@ -101,6 +142,8 @@ test("the owner adds Beto and Corte, then the team gets paid", async ({ page, br
   const serviceName = "Corte";
 
   await ensureCatalog(settings);
+  await ensureLupita(settings);
+  await ensureTips(settings);
 
   const merchantCapture = await browser.newPage();
   const merchantSettings = await openMerchantScreen(merchantCapture, "sillas");
@@ -111,7 +154,7 @@ test("the owner adds Beto and Corte, then the team gets paid", async ({ page, br
       .getByRole("list", { name: "Servicios y extras" })
       .getByRole("button", { name: "Desactivar Corte", exact: true }),
   ).toBeVisible();
-  await captureScreen(merchantCapture, "merchant");
+  await captureScreenAt(merchantCapture, "merchant-tips", 1280);
   await merchantCapture.close();
 
   const teamCapture = await browser.newPage();
@@ -122,10 +165,18 @@ test("the owner adds Beto and Corte, then the team gets paid", async ({ page, br
 
   const customerCapture = await browser.newPage();
   const customerScreen = await openCustomerScreen(customerCapture, "sillas");
-  await expect(
-    customerScreen.getByText("Esta pantalla todavía no está lista para quien paga."),
-  ).toBeVisible();
-  await captureScreen(customerCapture, "customer");
+  await expect(customerScreen.getByRole("radio", { name: "Sin propina" })).toBeChecked();
+  await customerScreen.getByRole("radio", { name: "Lupita" }).check();
+  await customerScreen.getByRole("radio", { name: /Corte/ }).check();
+  await customerScreen.getByRole("radio", { name: "$20.00" }).check();
+  await captureScreen(customerCapture, "customer", async (screen) => {
+    await expect(screen.getByRole("radio", { name: "Sin propina" })).toBeChecked();
+    await screen.getByRole("radio", { name: "Lupita" }).check();
+    await screen.getByRole("radio", { name: /Corte/ }).check();
+    await screen.getByRole("radio", { name: "$20.00" }).check();
+    await expect(screen.locator("#total")).toHaveText("$200.00");
+    await expect(screen.getByRole("button", { name: "Pagar $200.00" })).toBeEnabled();
+  });
   await customerCapture.close();
 
   const team = await openTeamScreen(page, "sillas");
@@ -134,6 +185,49 @@ test("the owner adds Beto and Corte, then the team gets paid", async ({ page, br
   await expect(team.locator("#total")).toHaveText("$180.00");
   await team.getByRole("button", { name: /Cobrar/ }).click();
   await payAsTeam(page);
+});
+
+test("catalog refreshes do not discard an unsaved tip draft", async ({ page }) => {
+  const settings = await openMerchantScreen(page, "sillas");
+  await waitForCatalog(settings);
+  await expect(settings.locator("#tips-form")).toHaveAttribute("aria-busy", "false");
+  await ensureTips(settings);
+
+  const activeDraft = settings.getByRole("button", { name: "Desactivar Draft", exact: true });
+  while (await activeDraft.count()) {
+    const count = await activeDraft.count();
+    await activeDraft.last().click();
+    await expect(activeDraft).toHaveCount(count - 1);
+  }
+
+  const tipAmount = settings.getByLabel("Monto 1 en pesos");
+  await tipAmount.fill("25");
+  await settings.getByLabel("Apodo", { exact: true }).fill("Draft");
+  await settings.getByLabel("Comisión (%)", { exact: true }).fill("30");
+  await settings.getByRole("button", { name: "Agregar persona" }).click();
+  await expect(activeDraft).toHaveCount(1);
+  await expect(tipAmount).toHaveValue("25");
+  await activeDraft.click();
+  await expect(activeDraft).toHaveCount(0);
+});
+
+test("the customer chooses a $20 tip and pays $200", async ({ page, browser }) => {
+  const owner = await browser.newPage();
+  const settings = await openMerchantScreen(owner, "sillas");
+  await waitForCatalog(settings);
+  await ensureCatalog(settings);
+  await ensureLupita(settings);
+  await ensureTips(settings);
+  await owner.close();
+
+  const customer = await openCustomerScreen(page, "sillas");
+  await expect(customer.getByRole("radio", { name: "Sin propina" })).toBeChecked();
+  await customer.getByRole("radio", { name: "Lupita" }).check();
+  await customer.getByRole("radio", { name: /Corte/ }).check();
+  await customer.getByRole("radio", { name: "$20.00" }).check();
+  await expect(customer.getByRole("button", { name: "Pagar $200.00" })).toBeEnabled();
+  await customer.getByRole("button", { name: "Pagar $200.00" }).click();
+  await pay(page);
 });
 
 test("the team hides optional extras when none are active", async ({ page }) => {
@@ -155,7 +249,7 @@ test("the customer, team, and merchant screens fit narrow and wide widths", asyn
   await openTeamScreen(page, "sillas");
   await expectFits(page, "Arma el cobro");
   await openCustomerScreen(page, "sillas");
-  await expectFits(page, "Esta pantalla todavía no está lista para quien paga.");
+  await expectFits(page, "Paga tu servicio");
 });
 
 test("the owner can retry after a catalog request fails", async ({ page }) => {

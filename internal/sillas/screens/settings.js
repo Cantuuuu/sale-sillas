@@ -258,6 +258,7 @@ function renderWeek() {
   weekEmpty.hidden = week.items.length !== 0;
   peopleList.replaceChildren(...week.people.map(renderPerson));
   chargeList.replaceChildren(...week.items.map(renderCharge));
+  updateCashAvailability();
 }
 
 async function loadWeek(start) {
@@ -318,11 +319,7 @@ function renderCashOptions() {
   const activeStaff = staff.filter((person) => person.active);
   const activeServices = services.filter((item) => item.active && item.kind === "service");
   const activeExtras = services.filter((item) => item.active && item.kind === "extra");
-  cashOpen.hidden = activeStaff.length === 0 || activeServices.length === 0;
-  if (cashOpen.hidden) {
-    cashForm.hidden = true;
-    cashOpen.setAttribute("aria-expanded", "false");
-  }
+  updateCashAvailability();
   cashStaffOptions.replaceChildren(
     ...activeStaff.map((person, index) =>
       cashOption(person, "cash_staff_id", person.nickname, "radio", index === 0),
@@ -345,6 +342,18 @@ function renderCashOptions() {
       cashOption(item, "cash_extra_ids", `${item.name} · ${pesos(item.price_cents)}`, "checkbox"),
     ),
   );
+}
+
+function closeCashForm() {
+  cashForm.hidden = true;
+  cashOpen.setAttribute("aria-expanded", "false");
+}
+
+function updateCashAvailability() {
+  const hasActiveStaff = staff.some((person) => person.active);
+  const hasActiveService = services.some((item) => item.active && item.kind === "service");
+  cashOpen.hidden = !week?.current || !hasActiveStaff || !hasActiveService;
+  if (cashOpen.hidden) closeCashForm();
 }
 
 function renderStaff() {
@@ -644,8 +653,14 @@ document.querySelectorAll('input[name="merchant-view"]').forEach((radio) => {
   });
 });
 
-previousWeek.addEventListener("click", () => attempt(() => loadWeek(week.prev)));
-nextWeek.addEventListener("click", () => attempt(() => loadWeek(week.next)));
+previousWeek.addEventListener("click", () => {
+  closeCashForm();
+  attempt(() => loadWeek(week.prev));
+});
+nextWeek.addEventListener("click", () => {
+  closeCashForm();
+  attempt(() => loadWeek(week.next));
+});
 retry.addEventListener("click", () => attempt(refresh));
 previousWeek.disabled = true;
 nextWeek.disabled = true;

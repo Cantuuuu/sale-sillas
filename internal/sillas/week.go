@@ -22,6 +22,7 @@ type weeklyReport struct {
 	End        string         `json:"end"`
 	Prev       string         `json:"prev"`
 	Next       string         `json:"next"`
+	Current    bool           `json:"current"`
 	Charges    int            `json:"charges"`
 	SalesCents int64          `json:"sales_cents"`
 	SaleCents  int64          `json:"sale_cents"`
@@ -95,6 +96,13 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 		People: make([]weeklyPerson, 0),
 		Items:  make([]weeklyItem, 0),
 	}
+	var currentStart time.Time
+	if err := tx.QueryRow(ctx, `
+		SELECT date_trunc('week', now() AT TIME ZONE 'America/Mexico_City')::date`,
+	).Scan(&currentStart); err != nil {
+		return weeklyReport{}, fmt.Errorf("read current week: %w", err)
+	}
+	report.Current = currentStart.Format("2006-01-02") == date
 	if err := tx.QueryRow(ctx, `
 		SELECT
 			(count(*) FILTER (WHERE source <> 'cash'))::integer,

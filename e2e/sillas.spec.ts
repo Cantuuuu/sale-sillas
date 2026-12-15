@@ -124,7 +124,17 @@ test("the owner can note and remove a cash payment", async ({ page, browser }) =
   await owner.close();
 
   const cut = await openMerchantScreen(page, "sillas");
-  await cut.getByRole("button", { name: "Anotar efectivo", exact: true }).click();
+  const cashOpen = cut.getByRole("button", { name: "Anotar efectivo", exact: true });
+  const cashForm = cut.locator("#cash-form");
+  await expect(cashOpen).toBeVisible();
+  await cashOpen.click();
+  await expect(cashForm).toBeVisible();
+  await cut.getByRole("button", { name: "Semana anterior" }).click();
+  await expect(cashOpen).toBeHidden();
+  await expect(cashForm).toBeHidden();
+  await cut.getByRole("button", { name: "Semana siguiente" }).click();
+  await expect(cashOpen).toBeVisible();
+  await cashOpen.click();
   const form = cut.locator("#cash-form");
   await form.getByRole("radio", { name: "Beto", exact: true }).check();
   await form.getByRole("radio", { name: /Corte/ }).check();

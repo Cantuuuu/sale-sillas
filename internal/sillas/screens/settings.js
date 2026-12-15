@@ -54,6 +54,12 @@ function renderPerson(person) {
 
   const heading = document.createElement("h2");
   heading.textContent = person.nickname;
+  if (!person.active) {
+    const inactive = document.createElement("span");
+    inactive.className = "muted";
+    inactive.textContent = " (dado de baja)";
+    heading.append(inactive);
+  }
   const count = document.createElement("p");
   const chargeWord = person.charges === 1 ? "cobro" : "cobros";
   count.textContent = `${person.charges} ${chargeWord} · ${pesos(person.sales_cents)}`;

@@ -32,6 +32,7 @@ type weeklyReport struct {
 type weeklyPerson struct {
 	StaffID         uuid.UUID     `json:"staff_id"`
 	Nickname        string        `json:"nickname"`
+	Active          bool          `json:"active"`
 	Charges         int           `json:"charges"`
 	SalesCents      int64         `json:"sales_cents"`
 	Percents        []int         `json:"percents"`
@@ -102,7 +103,7 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT s.id, s.nickname, count(c.id)::integer,
+		SELECT s.id, s.nickname, s.active, count(c.id)::integer,
 			COALESCE(sum(c.service_cents), 0)::bigint,
 			COALESCE(
 				array_agg(DISTINCT c.percent ORDER BY c.percent) FILTER (WHERE c.id IS NOT NULL),
@@ -132,7 +133,7 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 		var payoutAmount sql.NullInt64
 		var payoutPaidAt sql.NullTime
 		if err := rows.Scan(
-			&person.StaffID, &person.Nickname, &person.Charges, &person.SalesCents, &person.Percents,
+			&person.StaffID, &person.Nickname, &person.Active, &person.Charges, &person.SalesCents, &person.Percents,
 			&person.CommissionCents, &person.TipsCents, &person.OwedCents, &payoutAmount, &payoutPaidAt,
 		); err != nil {
 			return weeklyReport{}, fmt.Errorf("scan weekly person: %w", err)

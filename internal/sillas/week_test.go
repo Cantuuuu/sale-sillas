@@ -32,6 +32,7 @@ type weekReport struct {
 type weekPerson struct {
 	StaffID         uuid.UUID   `json:"staff_id"`
 	Nickname        string      `json:"nickname"`
+	Active          *bool       `json:"active"`
 	Charges         int         `json:"charges"`
 	SalesCents      int64       `json:"sales_cents"`
 	Percents        []int       `json:"percents"`
@@ -207,6 +208,25 @@ func TestWeekAggregationUsesPaidChargesRoundedCopiedPercentAndTips(t *testing.T)
 		fmt.Sprint(lupitaPerson.Percents) != "[50]" || lupitaPerson.CommissionCents != 63 ||
 		lupitaPerson.TipsCents != 2000 || lupitaPerson.OwedCents != 2063 {
 		t.Errorf("Lupita's cut = %+v", lupitaPerson)
+	}
+}
+
+func TestWeekIncludesInactiveStaffWithChargesAsInactive(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	staffID := m.addStaff(t, install, `{"nickname":"Beto","percent":50}`)
+	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
+	_, metadata := proposeTeamCharge(t, m, install, staffID, serviceID)
+	markChargePaid(t, m, install, metadata, time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC))
+
+	m.core.SignIn(&sale.Merchant{InstallID: install})
+	if w := m.do(http.MethodDelete, "/settings/staff/"+staffID.String(), ""); w.Code != http.StatusNoContent {
+		t.Fatalf("deactivate Beto: %d %s", w.Code, w.Body)
+	}
+
+	person := personInWeek(t, readWeek(t, m, install, "2026-12-14"), "Beto")
+	if person.Active == nil || *person.Active {
+		t.Errorf("inactive Beto state = %v, want false", person.Active)
 	}
 }
 

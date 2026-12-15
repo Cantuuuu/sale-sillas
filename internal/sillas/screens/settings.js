@@ -1,4 +1,4 @@
-import { attempt, call, pesos, toCents } from "/ui/sale.js";
+import { attempt, call, pesos, toCents } from "./ui/sale.js";
 
 const staffForm = document.querySelector("#staff-form");
 const serviceForm = document.querySelector("#service-form");
@@ -67,7 +67,7 @@ function renderStaff() {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       attempt(async () => {
-        await call("PUT", `/settings/staff/${item.id}`, {
+        await call("PUT", `settings/staff/${item.id}`, {
           nickname: form.elements.nickname.value,
           percent: Number(form.elements.percent.value),
         });
@@ -80,7 +80,7 @@ function renderStaff() {
     actions.addEventListener("click", (event) => {
       if (event.target.dataset.action === "deactivate") {
         attempt(async () => {
-          await call("DELETE", `/settings/staff/${item.id}`);
+          await call("DELETE", `settings/staff/${item.id}`);
           await refresh();
         });
       }
@@ -143,7 +143,7 @@ function renderServices() {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       attempt(async () => {
-        await call("PUT", `/settings/services/${item.id}`, {
+        await call("PUT", `settings/services/${item.id}`, {
           name: form.elements.name.value,
           price_cents: toCents(form.elements.price.value),
           kind: form.elements.kind.value,
@@ -157,7 +157,7 @@ function renderServices() {
     actions.addEventListener("click", (event) => {
       if (event.target.dataset.action === "deactivate") {
         attempt(async () => {
-          await call("DELETE", `/settings/services/${item.id}`);
+          await call("DELETE", `settings/services/${item.id}`);
           await refresh();
         });
       }
@@ -172,8 +172,8 @@ async function load() {
   serviceList.setAttribute("aria-busy", "true");
   try {
     const [staffResult, servicesResult] = await Promise.all([
-      call("GET", "/settings/staff"),
-      call("GET", "/settings/services"),
+      call("GET", "settings/staff"),
+      call("GET", "settings/services"),
     ]);
     staff = staffResult.staff;
     services = servicesResult.services;
@@ -198,7 +198,7 @@ async function refresh() {
 staffForm.addEventListener("submit", (event) => {
   event.preventDefault();
   attempt(async () => {
-    await call("POST", "/settings/staff", {
+    await call("POST", "settings/staff", {
       nickname: staffForm.elements.nickname.value,
       percent: Number(staffForm.elements.percent.value),
     });
@@ -211,7 +211,7 @@ staffForm.addEventListener("submit", (event) => {
 serviceForm.addEventListener("submit", (event) => {
   event.preventDefault();
   attempt(async () => {
-    await call("POST", "/settings/services", {
+    await call("POST", "settings/services", {
       name: serviceForm.elements.name.value,
       price_cents: toCents(serviceForm.elements.price.value),
       kind: serviceForm.elements.kind.value,

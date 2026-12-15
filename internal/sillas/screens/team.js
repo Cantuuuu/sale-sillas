@@ -1,4 +1,4 @@
-import { attempt, call, pesos, propose, ready } from "/ui/sale.js";
+import { attempt, call, pesos, propose, ready } from "./ui/sale.js";
 
 const form = document.querySelector("#team-charge");
 const staffOptions = document.querySelector("#staff");
@@ -58,7 +58,7 @@ function updateTotal(event) {
 
 async function loadCatalog() {
   const installID = new URLSearchParams(location.search).get("install_id");
-  const catalog = await call("GET", `/catalog?install_id=${encodeURIComponent(installID)}`);
+  const catalog = await call("GET", `catalog?install_id=${encodeURIComponent(installID)}`);
   staff = catalog.staff;
   services = catalog.services;
   extras = catalog.extras;
@@ -103,7 +103,7 @@ form.addEventListener("submit", (event) => {
   const serviceID = form.querySelector('input[name="service_id"]:checked')?.value;
   const extraIDs = selectedExtras().map((item) => item.id);
   attempt(() =>
-    propose("/team/charges", { staff_id: staffID, service_id: serviceID, extra_ids: extraIDs }),
+    propose("team/charges", { staff_id: staffID, service_id: serviceID, extra_ids: extraIDs }),
   );
 });
 

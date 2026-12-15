@@ -12,7 +12,7 @@ import (
 	"syscall"
 
 	"modulo"
-	"modulo/internal/propina"
+	"modulo/internal/sillas"
 	"modulo/kit/sale"
 	"modulo/migrations"
 )
@@ -20,7 +20,7 @@ import (
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log, os.Args[1:]); err != nil {
-		log.Error("el módulo se detuvo", "error", err)
+		log.Error("module stopped", "error", err)
 		os.Exit(1)
 	}
 }
@@ -36,7 +36,7 @@ func run(log *slog.Logger, args []string) error {
 	defer db.Close()
 	if len(args) > 0 {
 		if args[0] != "migrate" {
-			return fmt.Errorf("comando desconocido: %s", args[0])
+			return fmt.Errorf("unknown command: %s", args[0])
 		}
 		return sale.Migrate(ctx, db, migrations.FS)
 	}
@@ -52,24 +52,24 @@ func run(log *slog.Logger, args []string) error {
 	}
 	coreURL, secret := os.Getenv("SALE_CORE_URL"), os.Getenv("SALE_MODULE_SECRET")
 	if coreURL == "" || origins.Customer == "" || origins.Team == "" || origins.Merchant == "" {
-		return errors.New("falta SALE_CORE_URL, SALE_ORIGIN, SALE_COBROS_ORIGIN o SALE_NEGOCIO_ORIGIN")
+		return errors.New("missing SALE_CORE_URL, SALE_ORIGIN, SALE_COBROS_ORIGIN, or SALE_NEGOCIO_ORIGIN")
 	}
 	client, err := sale.NewClient(coreURL, manifest.ID, secret)
 	if err != nil {
 		return err
 	}
-	tips := propina.New(db, client, origins, log)
-	events, err := sale.Receiver(db, log, manifest.ID, secret, sale.Handlers{sale.PaymentPaid: propina.MarkPaid})
+	module := sillas.New(db, client, origins, log)
+	events, err := sale.Receiver(db, log, manifest.ID, secret, sale.Handlers{sale.PaymentPaid: sillas.MarkPaid})
 	if err != nil {
 		return err
 	}
 	addr := os.Getenv("MODULE_ADDR")
-	log.Info("módulo listo", "module", manifest.ID, "addr", addr)
+	log.Info("module ready", "module", manifest.ID, "addr", addr)
 	return sale.Serve(ctx, addr, sale.Handler(db, log, func(mux *http.ServeMux) {
 		mux.HandleFunc("GET /sale.module.json", sale.Manifest(modulo.Manifest))
 		mux.HandleFunc("GET /icon.png", sale.Icon(modulo.Icon))
 		mux.Handle("GET /ui/{file}", sale.UI())
 		mux.Handle("POST /events", events)
-		tips.Routes(mux)
+		module.Routes(mux)
 	}))
 }

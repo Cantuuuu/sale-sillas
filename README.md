@@ -41,14 +41,14 @@ Primero te dice si se puede. Luego lo planea contigo, lo construye con pruebas y
 
 ## O hazlo a mano
 
-| Dónde                 | Qué                                                                                  |
-| --------------------- | ------------------------------------------------------------------------------------ |
-| `sale.module.json`    | La ficha: nombre, ícono, pantallas y cómo te buscan. **Cambia el `id`**              |
-| `internal/propina/`   | El módulo de ejemplo. Sustitúyelo por el tuyo                                        |
-| `migrations/`         | Sus tablas                                                                           |
-| `e2e/propina.spec.ts` | Su prueba de punta a punta                                                           |
-| `kit/contract/`       | El contrato. Empieza por [lo que se puede y lo que no](kit/contract/capabilities.md) |
-| `kit/sale/`           | Piezas listas: firma, eventos, pantallas, estilos                                    |
+| Dónde                | Qué                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| `sale.module.json`   | La ficha: nombre, ícono, pantallas y cómo te buscan. **Cambia el `id`**              |
+| `internal/sillas/`   | El módulo de ejemplo. Sustitúyelo por el tuyo                                        |
+| `migrations/`        | Sus tablas                                                                           |
+| `e2e/sillas.spec.ts` | Su prueba de punta a punta                                                           |
+| `kit/contract/`      | El contrato. Empieza por [lo que se puede y lo que no](kit/contract/capabilities.md) |
+| `kit/sale/`          | Piezas listas: firma, eventos, pantallas, estilos                                    |
 
 ¿Otro lenguaje? También: el contrato es solo HTTP. Conserva `kit/`, `dev/`, `e2e/` y `sale.module.json`, escucha en el puerto 8782 y publica tu ficha. En el `Makefile` cambia lo que corren `run`, `check`, `test` y `audit`, y en `.github/actions/preparar` cambia Go por lo tuyo. `make e2e` te dice si cumples el contrato.
 

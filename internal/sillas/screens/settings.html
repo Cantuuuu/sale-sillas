@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="es-MX">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Configura tu equipo</title>
+    <link rel="stylesheet" href="ui/sale.css" />
+    <script type="module" src="settings.js"></script>
+  </head>
+  <body class="full merchant">
+    <main class="stack">
+      <header class="stack">
+        <h1>Configura tu equipo</h1>
+        <p class="muted">Agrega personas, servicios y extras para cobrar.</p>
+      </header>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Intentar otra vez</button>
+      <div class="columns">
+        <section class="stack">
+          <h2>Personas</h2>
+          <form id="staff-form" class="stack">
+            <label>
+              Apodo
+              <input name="nickname" autocomplete="off" maxlength="20" required />
+            </label>
+            <label>
+              Comisión (%)
+              <input name="percent" type="number" min="0" max="100" step="1" value="0" required />
+            </label>
+            <button class="primary" type="submit">Agregar persona</button>
+          </form>
+          <ul id="staff-list" class="stack" aria-label="Personas" aria-busy="true"></ul>
+        </section>
+        <section class="stack">
+          <h2>Servicios y extras</h2>
+          <form id="service-form" class="stack">
+            <label>
+              Nombre
+              <input name="name" autocomplete="off" maxlength="40" required />
+            </label>
+            <label>
+              Precio en pesos
+              <input name="price" type="number" min="1" max="20000" step="0.01" required />
+            </label>
+            <fieldset class="stack">
+              <legend>Tipo</legend>
+              <div class="choices">
+                <label><input name="kind" type="radio" value="service" checked />Servicio</label>
+                <label><input name="kind" type="radio" value="extra" />Extra</label>
+              </div>
+            </fieldset>
+            <button class="primary" type="submit">Agregar opción</button>
+          </form>
+          <ul id="service-list" class="stack" aria-label="Servicios y extras" aria-busy="true"></ul>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

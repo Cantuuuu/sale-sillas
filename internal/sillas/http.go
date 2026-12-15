@@ -74,6 +74,8 @@ func (s *Service) createCash(w http.ResponseWriter, r *http.Request, merchant sa
 		sale.ReplyError(w, http.StatusBadRequest, "Revisa la propina.")
 	case errors.Is(err, ErrCatalogChanged):
 		sale.ReplyError(w, http.StatusConflict, "El catálogo cambió. Vuelve a elegir.")
+	case errors.Is(err, ErrPayoutConflict):
+		sale.ReplyError(w, http.StatusConflict, "Ya marcaste pagada esa semana. Desmárcala para cambiarlo.")
 	case err != nil:
 		s.fail(w, err)
 	default:

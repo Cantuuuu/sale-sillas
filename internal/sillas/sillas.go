@@ -171,6 +171,20 @@ func (s *Service) RecordCash(ctx context.Context, install uuid.UUID, charge Cash
 		if err != nil {
 			return err
 		}
+		var payoutExists bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM payouts
+				WHERE install_id = $1 AND staff_id = $2
+					AND week_start = date_trunc('week', now() AT TIME ZONE 'America/Mexico_City')::date
+			)`,
+			install, staff.ID,
+		).Scan(&payoutExists); err != nil {
+			return fmt.Errorf("check cash payout: %w", err)
+		}
+		if payoutExists {
+			return ErrPayoutConflict
+		}
 		lines, total, err := loadChargeLines(ctx, tx, install, service, charge.ExtraIDs)
 		if err != nil {
 			return err

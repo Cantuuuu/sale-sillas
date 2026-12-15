@@ -197,6 +197,36 @@ func TestCashDeleteRespectsPayoutAndOnlyDeletesCash(t *testing.T) {
 	}
 }
 
+func TestCashCannotBeRecordedAfterPayoutMarked(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	staffID := m.addStaff(t, install, `{"nickname":"Beto","percent":50}`)
+	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
+	_, metadata := proposeTeamCharge(t, m, install, staffID, serviceID)
+	markChargePaid(t, m, install, metadata, time.Now().UTC())
+
+	report := readWeek(t, m, install, "")
+	payoutPath := "/settings/payouts/" + staffID.String() + "?week=" + report.Start
+	m.core.SignIn(&sale.Merchant{InstallID: install})
+	if w := m.do(http.MethodPut, payoutPath, fmt.Sprintf(`{"amount_cents":%d}`, personInWeek(t, report, "Beto").OwedCents)); w.Code != http.StatusNoContent {
+		t.Fatalf("mark payout: %d %s", w.Code, w.Body)
+	}
+
+	body := cashChargeBody(staffID, serviceID, nil, 0)
+	w := m.do(http.MethodPost, "/settings/cash", body)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Ya marcaste pagada esa semana. Desmárcala para cambiarlo.") {
+		t.Fatalf("record cash after payout: %d %s", w.Code, w.Body)
+	}
+	var count int
+	if err := m.db.QueryRow(t.Context(), `
+		SELECT count(*) FROM charges WHERE install_id = $1 AND source = 'cash'`, install).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Errorf("recorded %d cash rows after payout", count)
+	}
+}
+
 func TestAnotherMerchantCannotCreateOrDeleteCash(t *testing.T) {
 	m := newModule(t)
 	owner, other := uuid.New(), uuid.New()

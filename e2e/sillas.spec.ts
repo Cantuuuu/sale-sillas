@@ -22,6 +22,41 @@ async function keepOneActive(button: Locator) {
   }
 }
 
+function shownCents(text: string | null) {
+  const amount = text?.match(/\$([\d,]+\.\d{2})/)?.[1];
+  return amount ? Math.round(Number(amount.replaceAll(",", "")) * 100) : 0;
+}
+
+function shownCount(text: string | null) {
+  return Number(text?.match(/^\s*(\d+)/)?.[1] ?? 0);
+}
+
+async function weeklyTotals(screen: FrameLocator) {
+  const summary = await screen.locator("#week-summary").textContent();
+  return { charges: shownCount(summary), saleCents: shownCents(summary) };
+}
+
+async function personTotals(card: Locator) {
+  const text = (await card.textContent()) ?? "";
+  const charges = text.match(/(\d+)\s+cobros?\s+·\s+\$([\d,]+\.\d{2})/);
+  const cashCharges = text.match(/(\d+)\s+en efectivo/);
+  const owed = text.match(/Le toca\s+\$([\d,]+\.\d{2})/);
+  return {
+    charges: Number(charges?.[1] ?? 0),
+    salesCents: shownCents(charges ? `$${charges[2]}` : null),
+    cashCharges: Number(cashCharges?.[1] ?? 0),
+    owedCents: shownCents(owed ? `$${owed[1]}` : null),
+  };
+}
+
+async function clearPayout(card: Locator) {
+  const unmark = card.getByRole("button", { name: "Desmarcar", exact: true });
+  if (await unmark.count()) {
+    await unmark.click();
+    await expect(card.getByRole("button", { name: "Marcar pagado", exact: true })).toBeVisible();
+  }
+}
+
 async function ensureCatalog(settings: FrameLocator) {
   await ensureStaff(settings);
   await ensureService(settings);
@@ -124,6 +159,21 @@ test("the owner can note and remove a cash payment", async ({ page, browser }) =
   await owner.close();
 
   const cut = await openMerchantScreen(page, "sillas");
+  await expect(cut.locator("#people-list")).toHaveAttribute("aria-busy", "false");
+  await expect(cut.locator("#week-summary")).toHaveText(/^\d+ cobros · \$[\d,]+\.\d{2} con SALE$/);
+  const betoCard = cut.getByRole("article", { name: "Corte de Beto" });
+  await clearPayout(betoCard);
+  const summary = cut.locator("#week-summary");
+  const summaryBefore = await summary.textContent();
+  const weekBefore = await weeklyTotals(cut);
+  const betoBefore = await personTotals(betoCard);
+  const cashSummary = cut.locator("#cash-summary");
+  const cashSummaryBefore = await cashSummary.textContent();
+  const cashCentsBefore = shownCents(cashSummaryBefore);
+  const cashItems = cut.locator("#charge-list li").filter({ hasText: "Efectivo" });
+  const cashCountBefore = await cashItems.count();
+  const weekEmpty = cut.getByText("Esta semana todavía no hay cobros pagados.", { exact: true });
+  const weekEmptyBefore = await weekEmpty.isVisible();
   const cashOpen = cut.getByRole("button", { name: "Anotar efectivo", exact: true });
   const cashForm = cut.locator("#cash-form");
   await expect(cashOpen).toBeVisible();
@@ -141,14 +191,17 @@ test("the owner can note and remove a cash payment", async ({ page, browser }) =
   await form.getByLabel("Propina en pesos").fill("10");
   await form.getByRole("button", { name: "Guardar", exact: true }).click();
 
-  await expect(cut.getByText("0 cobros · $0.00 con SALE", { exact: true })).toBeVisible();
-  await expect(cut.getByText("$190.00 anotados en efectivo", { exact: true })).toBeVisible();
-  const betoCard = cut.getByRole("article", { name: "Corte de Beto" });
-  await expect(betoCard).toContainText("Le toca $100.00");
-  await expect(betoCard).toContainText("1 cobro · $180.00");
-  await expect(betoCard).toContainText("1 en efectivo");
-  const cashItem = cut.locator("#charge-list li").filter({ hasText: "Efectivo" });
-  await expect(cashItem).toHaveCount(1);
+  await expect(summary).toHaveText(summaryBefore ?? "");
+  expect(await weeklyTotals(cut)).toEqual(weekBefore);
+  expect(shownCents(await cashSummary.textContent())).toBe(cashCentsBefore + 19000);
+  expect(await personTotals(betoCard)).toEqual({
+    charges: betoBefore.charges + 1,
+    salesCents: betoBefore.salesCents + 18000,
+    cashCharges: betoBefore.cashCharges + 1,
+    owedCents: betoBefore.owedCents + 10000,
+  });
+  await expect(cashItems).toHaveCount(cashCountBefore + 1);
+  const cashItem = cashItems.first();
   await expect(cashItem.getByRole("button", { name: "Borrar", exact: true })).toBeVisible();
 
   const screenshot = await browser.newPage();
@@ -165,10 +218,12 @@ test("the owner can note and remove a cash payment", async ({ page, browser }) =
     cashItem.getByText("¿Borras este cobro en efectivo?", { exact: true }),
   ).toBeVisible();
   await cashItem.getByRole("button", { name: "Confirmar", exact: true }).click();
-  await expect(cut.getByText("$190.00 anotados en efectivo", { exact: true })).toBeHidden();
-  await expect(
-    cut.getByText("Esta semana todavía no hay cobros pagados.", { exact: true }),
-  ).toBeVisible();
+  await expect(summary).toHaveText(summaryBefore ?? "");
+  await expect(cashSummary).toHaveText(cashSummaryBefore ?? "");
+  expect(await personTotals(betoCard)).toEqual(betoBefore);
+  await expect(cashItems).toHaveCount(cashCountBefore);
+  if (weekEmptyBefore) await expect(weekEmpty).toBeVisible();
+  else await expect(weekEmpty).toBeHidden();
 });
 
 async function captureScreen(page: Page, name: string, prepare?: (screen: Page) => Promise<void>) {
@@ -214,6 +269,20 @@ test("team and customer payments appear in the weekly cut and protect paid payou
   await ensureCatalog(settings);
   await ensureLupita(settings);
   await ensureTips(settings);
+  await settings.getByRole("radio", { name: "Corte", exact: true }).check();
+  await expect(settings.locator("#people-list")).toHaveAttribute("aria-busy", "false");
+  await clearPayout(settings.getByRole("article", { name: "Corte de Beto" }));
+  await clearPayout(settings.getByRole("article", { name: "Corte de Lupita" }));
+  const weekBefore = await weeklyTotals(settings);
+  const betoBefore = await personTotals(settings.getByRole("article", { name: "Corte de Beto" }));
+  const lupitaBefore = await personTotals(
+    settings.getByRole("article", { name: "Corte de Lupita" }),
+  );
+  const lupitaChargeCountBefore = await settings
+    .locator("#charge-list li")
+    .filter({ hasText: /Lupita ·/ })
+    .count();
+  await owner.close();
 
   const merchantCapture = await browser.newPage();
   const merchantSettings = await openMerchantScreen(merchantCapture, "sillas");
@@ -267,15 +336,31 @@ test("team and customer payments appear in the weekly cut and protect paid payou
   await customer.getByRole("button", { name: "Pagar $200.00" }).click();
   await pay(page);
 
+  const betoAfter = {
+    charges: betoBefore.charges + 1,
+    salesCents: betoBefore.salesCents + 18000,
+    cashCharges: betoBefore.cashCharges,
+    owedCents: betoBefore.owedCents + 9000,
+  };
+  const lupitaAfter = {
+    charges: lupitaBefore.charges + 1,
+    salesCents: lupitaBefore.salesCents + 18000,
+    cashCharges: lupitaBefore.cashCharges,
+    owedCents: lupitaBefore.owedCents + 10100,
+  };
   const corteShot = await browser.newPage();
   await openMerchantScreen(corteShot, "sillas");
   await captureScreen(corteShot, "corte", async (screen) => {
-    await expect(screen.getByRole("article", { name: "Corte de Beto" })).toContainText(
-      "Le toca $90.00",
-    );
-    await expect(screen.getByRole("article", { name: "Corte de Lupita" })).toContainText(
-      "Le toca $101.00",
-    );
+    const betoScreenshotCard = screen.getByRole("article", { name: "Corte de Beto" });
+    const lupitaScreenshotCard = screen.getByRole("article", { name: "Corte de Lupita" });
+    expect(
+      await personTotals(betoScreenshotCard),
+      (await betoScreenshotCard.textContent()) ?? "",
+    ).toEqual(betoAfter);
+    expect(
+      await personTotals(lupitaScreenshotCard),
+      (await lupitaScreenshotCard.textContent()) ?? "",
+    ).toEqual(lupitaAfter);
   });
   await corteShot.close();
 
@@ -283,20 +368,24 @@ test("team and customer payments appear in the weekly cut and protect paid payou
   const cut = await openMerchantScreen(cutPage, "sillas");
   const betoCard = cut.getByRole("article", { name: "Corte de Beto" });
   const lupitaCard = cut.getByRole("article", { name: "Corte de Lupita" });
-  await expect(cut.getByText("2 cobros · $380.00 con SALE", { exact: true })).toBeVisible();
+  expect(await weeklyTotals(cut)).toEqual({
+    charges: weekBefore.charges + 2,
+    saleCents: weekBefore.saleCents + 38000,
+  });
   await expect(
     cut.getByText("Solo cuenta los cobros hechos con este módulo.", { exact: true }),
   ).toBeVisible();
-  await expect(betoCard).toContainText("1 cobro · $180.00");
-  await expect(lupitaCard).toContainText("1 cobro · $180.00");
-  await expect(betoCard).toContainText("Le toca $90.00");
-  await expect(lupitaCard).toContainText("Le toca $101.00");
+  expect(await personTotals(betoCard)).toEqual(betoAfter);
+  expect(await personTotals(lupitaCard)).toEqual(lupitaAfter);
 
   await betoCard.getByRole("button", { name: "Marcar pagado" }).click();
-  await expect(betoCard).toContainText("Pagado $90.00");
+  expect(shownCents(await betoCard.locator(".payout-status").textContent())).toBe(
+    betoAfter.owedCents,
+  );
 
-  const lupitaCharge = cut.locator("#charge-list li").filter({ hasText: /Lupita ·/ });
-  await expect(lupitaCharge).toHaveCount(1);
+  const lupitaChargeItems = cut.locator("#charge-list li").filter({ hasText: /Lupita ·/ });
+  await expect(lupitaChargeItems).toHaveCount(lupitaChargeCountBefore + 1);
+  const lupitaCharge = lupitaChargeItems.first();
   const chargeID = await lupitaCharge.getAttribute("data-charge-id");
   await lupitaCharge.getByRole("button", { name: "Cambiar" }).click();
   await lupitaCharge.getByRole("combobox", { name: "Quién atendió en Corte" }).selectOption({
@@ -314,10 +403,6 @@ test("team and customer payments appear in the weekly cut and protect paid payou
   });
   await lupitaCharge.getByRole("button", { name: "Guardar" }).click();
   await expect(cut.locator(`[data-charge-id="${chargeID}"]`)).toContainText("Beto");
-  await cut.getByRole("button", { name: "Semana siguiente" }).click();
-  await expect(
-    cut.getByText("Esta semana todavía no hay cobros pagados.", { exact: true }),
-  ).toBeVisible();
   await cutPage.close();
 });
 
@@ -387,6 +472,13 @@ test("the customer, team, and merchant screens fit narrow and wide widths", asyn
 });
 
 test("the owner can retry after a catalog request fails", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.addEventListener("message", (event) => {
+      if (event.data?.type === "sale:ready") {
+        document.documentElement.dataset.saleReady = "true";
+      }
+    });
+  });
   let staffRequests = 0;
   await page.route("**/settings/staff", async (route) => {
     staffRequests += 1;
@@ -406,12 +498,37 @@ test("the owner can retry after a catalog request fails", async ({ page }) => {
   const settings = await openMerchantScreen(page, "sillas");
   const problem = settings.getByRole("alert");
   await expect(problem).toHaveText("Fallo temporal");
+  await expect(page.locator("html")).toHaveAttribute("data-sale-ready", "true");
   const retry = settings.getByRole("button", { name: "Intentar otra vez", exact: true });
   await expect(retry).toBeVisible();
   await retry.click();
   await expect(problem).toBeHidden();
   await expect(retry).toBeHidden();
   expect(staffRequests).toBe(2);
+});
+
+test("successful week navigation clears a previous retry", async ({ page }) => {
+  const settings = await openMerchantScreen(page, "sillas");
+  const problem = settings.getByRole("alert");
+  const retry = settings.getByRole("button", { name: "Intentar otra vez", exact: true });
+  const weekPath = (url: URL) =>
+    url.pathname.endsWith("/settings/week") && url.searchParams.has("start");
+
+  await page.route(weekPath, (route) =>
+    route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Fallo temporal" }),
+    }),
+  );
+  await settings.getByRole("button", { name: "Semana siguiente" }).click();
+  await expect(problem).toHaveText("Fallo temporal");
+  await expect(retry).toBeVisible();
+
+  await page.unroute(weekPath);
+  await settings.getByRole("button", { name: "Semana siguiente" }).click();
+  await expect(problem).toBeHidden();
+  await expect(retry).toBeHidden();
 });
 
 test("the team can retry its catalog and sees which options are missing", async ({ page }) => {

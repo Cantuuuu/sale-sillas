@@ -3,17 +3,26 @@
   "contract": "1",
   "id": "sillas",
   "name": "Comisión por silla",
-  "description": "Calcula la comisión por servicio para cada persona de tu equipo.",
+  "description": "Calcula comisiones y propinas por persona, arma el corte semanal y registra el efectivo que anota el comercio.",
   "icon": "/icon.png",
   "website": "https://github.com/Cantuuuu/sale-sillas",
-  "keywords": ["comisiones", "barbería", "estética", "corte", "propinas", "equipo"],
+  "keywords": [
+    "comisiones",
+    "barbería",
+    "estética",
+    "corte",
+    "propinas",
+    "equipo",
+    "efectivo",
+    "corte semanal"
+  ],
   "business_types": ["beauty", "services"],
   "screens": { "customer": "/", "team": "/team", "merchant": "/settings" },
   "events": { "path": "/events" },
   "stores": [
-    "Apodos y porcentajes del equipo, propinas, servicios y precios de cada comercio",
-    "Cada cobro con quién atendió, servicio, propina y si se pagó, sin datos de quien pagó",
-    "Cortes semanales marcados como pagados"
+    "Apodos y porcentajes del equipo, servicios, extras y montos de propina por comercio",
+    "Cada cobro de SALE o anotado en efectivo, con quién atendió, servicio, extras, porcentaje, propina y hora; sin datos de quien paga",
+    "Montos de los cortes semanales que el comercio marcó como pagados"
   ],
   "external_services": []
 }

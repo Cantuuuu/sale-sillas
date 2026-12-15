@@ -1,4 +1,4 @@
-import { attempt, call, pesos, toCents } from "./ui/sale.js";
+import { attempt, call, pesos, ready, toCents } from "./ui/sale.js";
 
 const staffForm = document.querySelector("#staff-form");
 const serviceForm = document.querySelector("#service-form");
@@ -262,6 +262,7 @@ function renderWeek() {
 }
 
 async function loadWeek(start) {
+  retry.hidden = true;
   weekLoading.hidden = false;
   peopleList.setAttribute("aria-busy", "true");
   chargeList.setAttribute("aria-busy", "true");
@@ -664,4 +665,5 @@ nextWeek.addEventListener("click", () => {
 retry.addEventListener("click", () => attempt(refresh));
 previousWeek.disabled = true;
 nextWeek.disabled = true;
+ready();
 attempt(refresh);

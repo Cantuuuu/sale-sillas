@@ -173,12 +173,13 @@ func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharg
 }
 
 func conceptOf(service, staff string) string {
-	concept := service + " · " + staff
-	if utf8.RuneCountInString(concept) <= 40 {
-		return concept
+	suffix := " · " + staff
+	serviceRunes := []rune(service)
+	maxServiceRunes := 40 - utf8.RuneCountInString(suffix)
+	if len(serviceRunes) > maxServiceRunes {
+		serviceRunes = serviceRunes[:maxServiceRunes]
 	}
-	runes := []rune(concept)
-	return string(runes[:40])
+	return string(serviceRunes) + suffix
 }
 
 func MarkPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment) error {

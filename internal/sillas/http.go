@@ -26,6 +26,8 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /settings/tips", s.sale.AsMerchant(s.log, s.readTips))
 	mux.HandleFunc("PUT /settings/tips", s.sale.AsMerchant(s.log, s.updateTips))
 	mux.HandleFunc("GET /settings/week", s.sale.AsMerchant(s.log, s.readWeek))
+	mux.HandleFunc("POST /settings/cash", s.sale.AsMerchant(s.log, s.createCash))
+	mux.HandleFunc("DELETE /settings/cash/{id}", s.sale.AsMerchant(s.log, s.deleteCash))
 	mux.HandleFunc("PUT /settings/payouts/{staff_id}", s.sale.AsMerchant(s.log, s.markPayout))
 	mux.HandleFunc("DELETE /settings/payouts/{staff_id}", s.sale.AsMerchant(s.log, s.unmarkPayout))
 	mux.HandleFunc("PUT /settings/charges/{id}/staff", s.sale.AsMerchant(s.log, s.reassignCharge))
@@ -43,6 +45,53 @@ func (s *Service) readWeek(w http.ResponseWriter, r *http.Request, merchant sale
 		return
 	}
 	sale.Reply(w, http.StatusOK, report)
+}
+
+func (s *Service) createCash(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	var in struct {
+		StaffID   uuid.UUID   `json:"staff_id"`
+		ServiceID uuid.UUID   `json:"service_id"`
+		ExtraIDs  []uuid.UUID `json:"extra_ids"`
+		TipCents  *int64      `json:"tip_cents"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	tipCents := int64(0)
+	if in.TipCents != nil {
+		tipCents = *in.TipCents
+	}
+	id, err := s.RecordCash(r.Context(), merchant.InstallID, CashCharge{
+		StaffID:   in.StaffID,
+		ServiceID: in.ServiceID,
+		ExtraIDs:  in.ExtraIDs,
+		TipCents:  tipCents,
+	})
+	switch {
+	case errors.Is(err, ErrInvalidCharge):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa el servicio y sus extras.")
+	case errors.Is(err, ErrInvalidTip):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa la propina.")
+	case errors.Is(err, ErrCatalogChanged):
+		sale.ReplyError(w, http.StatusConflict, "El catálogo cambió. Vuelve a elegir.")
+	case err != nil:
+		s.fail(w, err)
+	default:
+		sale.Reply(w, http.StatusCreated, map[string]uuid.UUID{"id": id})
+	}
+}
+
+func (s *Service) deleteCash(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	id, err := pathID(r)
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos ese cobro.")
+		return
+	}
+	if err := s.deleteCashCharge(r.Context(), merchant.InstallID, id); err != nil {
+		s.replyWeekError(w, err, "No encontramos ese cobro.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Service) markPayout(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {

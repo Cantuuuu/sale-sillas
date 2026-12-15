@@ -25,8 +25,34 @@
             <button id="next-week" type="button" aria-label="Semana siguiente">›</button>
           </div>
           <p id="week-summary" class="week-summary"></p>
+          <p id="cash-summary" class="week-cash-summary" hidden></p>
           <p class="muted">Solo cuenta los cobros hechos con este módulo.</p>
+          <p id="cash-note" class="muted" hidden>El efectivo lo anotas tú; SALE no lo confirma.</p>
         </header>
+        <button id="cash-open" type="button" aria-expanded="false" hidden>Anotar efectivo</button>
+        <form id="cash-form" class="card stack" hidden>
+          <h2>Anotar efectivo</h2>
+          <fieldset class="stack">
+            <legend>¿Quién atendió?</legend>
+            <div id="cash-staff" class="choices"></div>
+          </fieldset>
+          <fieldset class="stack">
+            <legend>Servicio</legend>
+            <div id="cash-services" class="choices"></div>
+          </fieldset>
+          <fieldset id="cash-extras-fieldset" class="stack" hidden>
+            <legend>Extras (opcional)</legend>
+            <div id="cash-extras" class="choices"></div>
+          </fieldset>
+          <label>
+            Propina en pesos
+            <input name="tip" type="number" min="0" max="1000" step="1" value="0" />
+          </label>
+          <div class="cash-form-actions">
+            <button class="primary" type="submit">Guardar</button>
+            <button id="cash-cancel" type="button">Cancelar</button>
+          </div>
+        </form>
         <p id="week-loading" class="muted" role="status">Cargando el corte…</p>
         <p id="week-empty" class="card" hidden>Esta semana todavía no hay cobros pagados.</p>
         <div class="columns cut-columns">

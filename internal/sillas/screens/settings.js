@@ -11,12 +11,21 @@ const weekView = document.querySelector("#cut-view");
 const configurationView = document.querySelector("#configuration-view");
 const weekLabel = document.querySelector("#week-label");
 const weekSummary = document.querySelector("#week-summary");
+const cashSummary = document.querySelector("#cash-summary");
+const cashNote = document.querySelector("#cash-note");
 const weekLoading = document.querySelector("#week-loading");
 const weekEmpty = document.querySelector("#week-empty");
 const peopleList = document.querySelector("#people-list");
 const chargeList = document.querySelector("#charge-list");
 const previousWeek = document.querySelector("#previous-week");
 const nextWeek = document.querySelector("#next-week");
+const cashOpen = document.querySelector("#cash-open");
+const cashForm = document.querySelector("#cash-form");
+const cashStaffOptions = document.querySelector("#cash-staff");
+const cashServiceOptions = document.querySelector("#cash-services");
+const cashExtrasFieldset = document.querySelector("#cash-extras-fieldset");
+const cashExtraOptions = document.querySelector("#cash-extras");
+const cashCancel = document.querySelector("#cash-cancel");
 let staff = [];
 let services = [];
 let week = null;
@@ -63,6 +72,10 @@ function renderPerson(person) {
   const count = document.createElement("p");
   const chargeWord = person.charges === 1 ? "cobro" : "cobros";
   count.textContent = `${person.charges} ${chargeWord} · ${pesos(person.sales_cents)}`;
+  const cashCount = document.createElement("p");
+  cashCount.className = "muted";
+  cashCount.textContent = `${person.cash_charges} en efectivo`;
+  cashCount.hidden = person.cash_charges === 0;
   const commission = document.createElement("p");
   const rate =
     person.percents.length === 0
@@ -126,7 +139,9 @@ function renderPerson(person) {
     controls.append(mark);
   }
 
-  card.append(heading, count, commission, tips, owed, controls);
+  card.append(heading, count);
+  if (person.cash_charges > 0) card.append(cashCount);
+  card.append(commission, tips, owed, controls);
   if (payoutNotice) card.append(payoutNotice);
   return card;
 }
@@ -145,7 +160,14 @@ function renderCharge(item) {
   byline.textContent = `${item.nickname} · ${paidAt(item.paid_at)}`;
   const amount = document.createElement("strong");
   amount.textContent = pesos(item.service_cents + item.tip_cents);
-  details.append(concept, byline, amount);
+  details.append(concept, byline);
+  if (item.source === "cash") {
+    const cashLabel = document.createElement("p");
+    cashLabel.className = "cash-charge-label";
+    cashLabel.textContent = "Efectivo";
+    details.append(cashLabel);
+  }
+  details.append(amount);
 
   const actions = document.createElement("div");
   actions.className = "charge-actions";
@@ -191,15 +213,49 @@ function renderCharge(item) {
     form.hidden = !form.hidden;
     if (!form.hidden) select.focus();
   });
-  actions.append(change, form);
+  actions.append(change);
+  if (item.source === "cash") {
+    const remove = actionButton("Borrar", "delete");
+    const confirmation = document.createElement("div");
+    confirmation.className = "stack";
+    confirmation.setAttribute("role", "group");
+    confirmation.setAttribute("aria-label", "Confirmar borrado");
+    confirmation.hidden = true;
+    const question = document.createElement("p");
+    question.textContent = "¿Borras este cobro en efectivo?";
+    const confirmDelete = actionButton("Confirmar", "confirm-delete");
+    const cancelDelete = actionButton("Cancelar", "cancel-delete");
+    remove.addEventListener("click", () => {
+      remove.hidden = true;
+      confirmation.hidden = false;
+      confirmDelete.focus();
+    });
+    confirmDelete.addEventListener("click", () =>
+      attempt(async () => {
+        await call("DELETE", `settings/cash/${item.id}`);
+        await loadWeek(week.start);
+      }),
+    );
+    cancelDelete.addEventListener("click", () => {
+      confirmation.hidden = true;
+      remove.hidden = false;
+      remove.focus();
+    });
+    confirmation.append(question, confirmDelete, cancelDelete);
+    actions.append(remove, confirmation);
+  }
+  actions.append(form);
   row.append(details, actions);
   return row;
 }
 
 function renderWeek() {
   weekLabel.textContent = weekTitle(week.start, week.end);
-  weekSummary.textContent = `${week.charges} cobros · ${pesos(week.sales_cents + week.tips_cents)} con SALE`;
-  weekEmpty.hidden = week.charges !== 0;
+  weekSummary.textContent = `${week.charges} cobros · ${pesos(week.sale_cents)} con SALE`;
+  cashSummary.textContent = `${pesos(week.cash_cents)} anotados en efectivo`;
+  cashSummary.hidden = week.cash_cents === 0;
+  cashNote.hidden = week.cash_cents === 0;
+  weekEmpty.hidden = week.items.length !== 0;
   peopleList.replaceChildren(...week.people.map(renderPerson));
   chargeList.replaceChildren(...week.items.map(renderCharge));
 }
@@ -242,6 +298,53 @@ function actionButton(text, action) {
   button.textContent = text;
   button.dataset.action = action;
   return button;
+}
+
+function cashOption(item, name, text, type = "radio", checked = false) {
+  const label = document.createElement("label");
+  const option = document.createElement("input");
+  option.type = type;
+  option.name = name;
+  option.value = item.id;
+  option.checked = checked;
+  option.defaultChecked = checked;
+  const caption = document.createElement("span");
+  caption.textContent = text;
+  label.append(option, caption);
+  return label;
+}
+
+function renderCashOptions() {
+  const activeStaff = staff.filter((person) => person.active);
+  const activeServices = services.filter((item) => item.active && item.kind === "service");
+  const activeExtras = services.filter((item) => item.active && item.kind === "extra");
+  cashOpen.hidden = activeStaff.length === 0 || activeServices.length === 0;
+  if (cashOpen.hidden) {
+    cashForm.hidden = true;
+    cashOpen.setAttribute("aria-expanded", "false");
+  }
+  cashStaffOptions.replaceChildren(
+    ...activeStaff.map((person, index) =>
+      cashOption(person, "cash_staff_id", person.nickname, "radio", index === 0),
+    ),
+  );
+  cashServiceOptions.replaceChildren(
+    ...activeServices.map((item, index) =>
+      cashOption(
+        item,
+        "cash_service_id",
+        `${item.name} · ${pesos(item.price_cents)}`,
+        "radio",
+        index === 0,
+      ),
+    ),
+  );
+  cashExtrasFieldset.hidden = activeExtras.length === 0;
+  cashExtraOptions.replaceChildren(
+    ...activeExtras.map((item) =>
+      cashOption(item, "cash_extra_ids", `${item.name} · ${pesos(item.price_cents)}`, "checkbox"),
+    ),
+  );
 }
 
 function renderStaff() {
@@ -395,6 +498,7 @@ async function load() {
     services = servicesResult.services;
     renderStaff();
     renderServices();
+    renderCashOptions();
   } finally {
     staffList.setAttribute("aria-busy", "false");
     serviceList.setAttribute("aria-busy", "false");
@@ -465,6 +569,51 @@ serviceForm.addEventListener("submit", (event) => {
     serviceForm.reset();
     serviceForm.elements.kind.value = "service";
     await refreshCatalog();
+  });
+});
+
+cashOpen.addEventListener("click", () => {
+  cashForm.hidden = !cashForm.hidden;
+  cashOpen.setAttribute("aria-expanded", String(!cashForm.hidden));
+  if (!cashForm.hidden) cashForm.querySelector("input")?.focus();
+});
+
+cashCancel.addEventListener("click", () => {
+  cashForm.hidden = true;
+  cashOpen.setAttribute("aria-expanded", "false");
+});
+
+cashForm.addEventListener("change", (event) => {
+  if (event.target?.name !== "cash_extra_ids" || !event.target.checked) return;
+  const selected = cashForm.querySelectorAll('input[name="cash_extra_ids"]:checked');
+  if (selected.length > 5) {
+    event.target.checked = false;
+    const problem = document.querySelector("#problem");
+    problem.textContent = "Elige hasta cinco extras.";
+    problem.hidden = false;
+    return;
+  }
+  document.querySelector("#problem").hidden = true;
+});
+
+cashForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const staffID = cashForm.querySelector('input[name="cash_staff_id"]:checked')?.value;
+  const serviceID = cashForm.querySelector('input[name="cash_service_id"]:checked')?.value;
+  const extraIDs = [...cashForm.querySelectorAll('input[name="cash_extra_ids"]:checked')].map(
+    (input) => input.value,
+  );
+  attempt(async () => {
+    await call("POST", "settings/cash", {
+      staff_id: staffID,
+      service_id: serviceID,
+      extra_ids: extraIDs,
+      tip_cents: cashForm.elements.tip.value === "" ? 0 : toCents(cashForm.elements.tip.value),
+    });
+    cashForm.reset();
+    cashForm.hidden = true;
+    cashOpen.setAttribute("aria-expanded", "false");
+    await loadWeek(week.start);
   });
 });
 

@@ -24,6 +24,8 @@ type weekReport struct {
 	Next       string       `json:"next"`
 	Charges    int          `json:"charges"`
 	SalesCents int64        `json:"sales_cents"`
+	SaleCents  int64        `json:"sale_cents"`
+	CashCents  int64        `json:"cash_cents"`
 	TipsCents  int64        `json:"tips_cents"`
 	People     []weekPerson `json:"people"`
 	Items      []weekItem   `json:"items"`
@@ -34,6 +36,7 @@ type weekPerson struct {
 	Nickname        string      `json:"nickname"`
 	Active          *bool       `json:"active"`
 	Charges         int         `json:"charges"`
+	CashCharges     int         `json:"cash_charges"`
 	SalesCents      int64       `json:"sales_cents"`
 	Percents        []int       `json:"percents"`
 	CommissionCents int64       `json:"commission_cents"`

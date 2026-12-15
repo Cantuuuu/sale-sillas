@@ -1,105 +1,77 @@
-<img src=".github/readme/portada.png" width="100%" alt="SALE. Módulos hechos por ti: dale algo más a cada pago.">
+# Comisión por silla
 
-# Módulos para SALE
+Para barberías y estéticas: registra quién atendió cada cobro, calcula su comisión y propinas, y arma el corte semanal. También puedes anotar efectivo. El corte es un reporte: **el módulo nunca mueve dinero**; todos los pagos llegan a la cuenta del negocio.
 
-**[Empieza](#empieza)** · **[Con Claude](#hazlo-tuyo-con-claude)** · **[A mano](#o-hazlo-a-mano)** · **[Comandos](#comandos)** · **[Publicar](#para-publicarlo)** · **[El contrato](kit/contract/README.md)**
+## Pantallas
 
-SALE es una forma de pagar con CoDi en México: escaneas un QR, aceptas en la app de tu banco y listo.
-Un **módulo** le agrega algo a ese pago: un menú, propina, puntos, un lector de códigos de barras para la caja. Vive en tu servidor y se conecta a SALE por red.
+### Cliente
 
-Este repositorio trae todo para hacer el tuyo: un módulo de ejemplo que funciona (Propina), el contrato, piezas listas y **SALE completo en tu computadora**, con banco y dinero de mentira.
+Quien paga elige a quién le atendió, el servicio y, si quiere, una propina.
 
-<img src=".github/readme/pasos.png" width="100%" alt="1. Tu módulo dice cuánto. 2. SALE manda el cobro. 3. SALE te avisa que ya pagaron.">
+![Cliente: Lupita, Corte y $20 de propina; paga $200.00](docs/capturas/customer-390.png)
 
-## Empieza
+### Equipo
 
-Necesitas [Docker](https://www.docker.com), [Go 1.27](https://go.dev), [Node 24](https://nodejs.org) y [pnpm](https://pnpm.io).
+Quien cobra elige a la persona, el servicio y los extras. La pantalla solo propone el cobro: SALE todavía no puede verificar el pase del equipo, así que no muestra “Mi día”.
 
-1. Crea tu repositorio con el botón **Use this template** y clónalo.
-2. Instala las pruebas: `cd e2e && pnpm install && cd ..`
-3. Corre `make dev` y abre **http://localhost:8780**.
+![Equipo: Beto prepara un corte con Cera](docs/capturas/team-390.png)
 
-En ese tablero pagas como cliente, aceptas el cobro como si fueras el banco, entras como comercio y ves cada evento que recibe tu módulo.
+### Comercio
 
-## Hazlo tuyo con Claude
+En **Corte** ves las comisiones y propinas de la semana, separadas entre cobros confirmados por SALE y efectivo que anotaste tú. En **Configurar** das de alta a tu equipo, servicios, extras y propinas.
 
-<img src=".github/readme/claude.gif" width="100%" alt="Claude Code: tú lo dices, Claude lo hace. La mascota de Claude Code arma cuatro módulos en un celular: un menú, una reserva con anticipo, una tarjeta de sellos y un lector de códigos de barras para la caja.">
+<p align="center">
+  <img src="docs/capturas/merchant-corte-390.png" width="32%" alt="Corte semanal en un teléfono, con cobros de SALE y efectivo anotado">
+  <img src="docs/capturas/merchant-configurar-390.png" width="32%" alt="Configurar personas, servicios, extras y propinas">
+</p>
+<p align="center">
+  <img src="docs/capturas/merchant-corte-1280.png" width="70%" alt="Corte semanal en una pantalla ancha">
+</p>
 
-Copia este prompt, pégalo en [Claude Code](https://claude.com/claude-code) y cambia la última línea por tu idea:
+## Qué guarda y qué cuenta
 
-```text
-Ayúdame a crear un módulo para SALE a partir de esta plantilla:
-https://github.com/sale-mx/sale-modulo
+- Guarda apodos y porcentajes del equipo, servicios, extras, montos de propina, cobros y cortes semanales marcados como pagados. También guarda los cobros en efectivo que anotes.
+- No guarda datos de quien paga. No pide su celular, tarjeta ni contraseña.
+- No reparte dinero: SALE deposita los pagos en la cuenta del negocio. El corte solo te informa cuánto le toca a cada persona.
+- El corte solo cuenta los cobros hechos con este módulo. No incluye otros cobros de SALE.
+- El efectivo lo anotas tú; SALE no lo confirma. El equipo tampoco ve su día ni anota efectivo porque SALE aún no puede verificar su pase.
+- [Peticiones para SALE](docs/peticiones-sale.md) resume lo que falta para ampliar esos flujos.
 
-Si todavía no la tengo en esta carpeta, crea mi repositorio desde ella y clónalo.
-Antes de empezar lee README.md, CLAUDE.md y kit/contract/capabilities.md, y trabaja como dicen.
+## Pruébalo
 
-Lo que quiero: [describe tu idea con tus palabras]
-```
+Necesitas Docker, Go 1.27, Node 24, `make` y `pnpm`.
 
-Primero te dice si se puede. Luego lo planea contigo, lo construye con pruebas y lo revisa.
-
-## O hazlo a mano
-
-| Dónde                | Qué                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------ |
-| `sale.module.json`   | La ficha: nombre, ícono, pantallas y cómo te buscan. **Cambia el `id`**              |
-| `internal/sillas/`   | El módulo de ejemplo. Sustitúyelo por el tuyo                                        |
-| `migrations/`        | Sus tablas                                                                           |
-| `e2e/sillas.spec.ts` | Su prueba de punta a punta                                                           |
-| `kit/contract/`      | El contrato. Empieza por [lo que se puede y lo que no](kit/contract/capabilities.md) |
-| `kit/sale/`          | Piezas listas: firma, eventos, pantallas, estilos                                    |
-
-¿Otro lenguaje? También: el contrato es solo HTTP. Conserva `kit/`, `dev/`, `e2e/` y `sale.module.json`, escucha en el puerto 8782 y publica tu ficha. En el `Makefile` cambia lo que corren `run`, `check`, `test` y `audit`, y en `.github/actions/preparar` cambia Go por lo tuyo. `make e2e` te dice si cumples el contrato.
-
-### Que se vea bien en cualquier ancho
-
-Tu pantalla se acomoda sola al marco donde la abre SALE: de **320 a 1440 px** de ancho, y bajito si giran el teléfono.
-`ui/sale.css` ya deja textos y campos en una columna que no se estira. Para usar todo el ancho pon `class="full"` en `body`, y `class="columns"` en una lista para repartirla en columnas. Lo demás, con `@media (min-width: …)`: ahí mide el marco, no la ventana.
-`expectFits`, en `e2e/sale.ts`, falla si algo se sale por un lado.
+1. Clona este repositorio.
+2. Instala las pruebas: `cd e2e && pnpm install && pnpm exec playwright install chromium && cd ..`
+3. Corre `make dev` y abre **http://localhost:8780** para simular los pagos y entrar como comercio.
 
 ## Comandos
 
-| Comando         | Para qué                                                                      |
-| --------------- | ----------------------------------------------------------------------------- |
-| `make dev`      | Levanta SALE y tu módulo. `Ctrl+C` y otra vez `make run` para ver tus cambios |
-| `make check`    | Formato y errores comunes                                                     |
-| `make test`     | Pruebas de tu servidor                                                        |
-| `make conforme` | Revisa el contrato, con `make dev` corriendo                                  |
-| `make registro` | Registra tu módulo ya publicado con la llave que te dio SALE                  |
-| `make e2e`      | Contrato y pagos completos en un navegador                                    |
-| `make audit`    | Vulnerabilidades en dependencias                                              |
-| `make kit`      | Trae la última versión del kit                                                |
-| `make stop`     | Apaga SALE y olvida los datos de prueba                                       |
-
-`make conforme` revisa la ficha y el ícono como SALE, menos lo que solo ve el registro: que el `id` y el nombre estén libres y que tu dirección sea https en internet. En `make dev` tu módulo sale como verificado y hecho por SALE; en SALE de verdad empieza "No verificado" y con tu nombre.
+| Comando         | Para qué                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------ |
+| `make dev`      | Levanta SALE y el módulo                                                                         |
+| `make check`    | Revisa formato, Go y TypeScript                                                                  |
+| `make test`     | Pruebas del servidor                                                                             |
+| `make conforme` | Revisa el contrato con SALE; necesita `make dev`                                                 |
+| `make e2e`      | Prueba pagos completos en el navegador                                                           |
+| `make audit`    | Revisa dependencias                                                                              |
+| `make capturas` | Genera las imágenes de este README; necesita `make dev` y reemplaza los datos locales del módulo |
+| `make stop`     | Apaga SALE y borra los datos locales de prueba                                                   |
 
 ## Siempre al día
 
-Cada día, la acción **actualizar** de tu repositorio busca una versión nueva del kit y de SALE. Si tus pruebas pasan, la guarda en `main`. Si no pasan, no cambia nada y GitHub te avisa.
-
-> [!IMPORTANT]
-> Por eso **no edites `kit/`**: se reemplaza completo.
+La acción diaria **actualizar** busca cambios del kit y de SALE. Por eso no edites `kit/`: se reemplaza automáticamente.
 
 ## Para publicarlo
 
-1. Que pasen `make check`, `make test`, `make e2e` y `make audit`.
-2. Prepara dónde publicarlo: el `Dockerfile`, con https y PostgreSQL 18 o más nuevo. Antes de cada versión corre `/server migrate`.
-3. Completa la ficha para que los comercios te encuentren: un `icon.png` cuadrado (de 128 a 512 px, hasta 256 KB), tu página (`website`), hasta 10 palabras con las que te buscarían (`keywords`) y los giros para los que sirves (`business_types`; sin ninguno, sirves a cualquier negocio).
-4. Pide una **llave de registro** a [sale@crucerlabs.com](mailto:sale@crucerlabs.com). Sirve para un módulo, una vez, y vence a los 30 días. Dile también cuál es tu negocio en SALE: es el que podrá probarlo.
-5. Publícalo con las direcciones de SALE de [kit/produccion.env](kit/produccion.env), tu `MODULE_DATABASE_URL` y `SALE_MODULE_SECRET`. En este último pon por ahora un secreto provisional tuyo (`whsec_` y base64, por ejemplo `echo "whsec_$(openssl rand -base64 32)"`). No uses el de `dev/env.sh`: es público y cualquiera podría mandarte pagos falsos.
-6. Corre `make registro DIRECCION=<la de tu módulo>` y pega la llave: te contesta el **secreto** una sola vez.
-7. Cambia el provisional por ese secreto en `SALE_MODULE_SECRET` de tu servidor. **Nunca lo pongas en el repositorio.**
+1. Comprueba `make check`, `make test`, `make e2e` y `make audit`.
+2. Publica el servidor con HTTPS y PostgreSQL 18 o más reciente; antes de actualizarlo, corre `server migrate`.
+3. Revisa `sale.module.json` y `icon.png`. SALE debe aprobar la ficha antes de que sus cambios se reflejen.
+4. Pide a SALE una llave de registro. **Tú ejecutas** `make registro SALE=<dirección-de-SALE> DIRECCION=<dirección-de-tu-módulo>` y escribes la llave en tu terminal; este agente nunca lo hace.
+5. Guarda el secreto que te devuelve SALE en tu servidor como `SALE_MODULE_SECRET`, nunca en el repositorio. Conserva las rutas de pantallas y eventos hasta que SALE apruebe la ficha.
 
-Entra como **No verificado**: lo ven tu negocio y los que SALE le asigne a tu cuenta de creador. Cuando SALE revisa el código, los datos que guarda y los servicios que usa, lo verifica y lo ven todos. Solo aprueba módulos que cumplen [lo que permite la ley](kit/contract/legal.md). Si SALE quita un negocio de tu lista, se le apaga y deja de mandarte sus eventos.
-
-Si después cambias la ficha (nombre, ícono, pantallas, eventos o lo que pides), publícala y pide a SALE que la apruebe, al mismo correo: hasta entonces usa la que ya tiene. Desde que lo pides hasta que la aplica, no la vuelvas a publicar, y no quites ni muevas rutas. Si cambias de dirección o se filtra tu secreto, también se lo pides por ahí. **Nunca mandes una llave ni un secreto** por correo, en un issue ni en el chat. Todo esto, en [Cambiar la ficha](kit/contract/README.md#cambiar-la-ficha).
-
-> [!NOTE]
-> Por ahora las llaves son solo por invitación.
+Consulta el [contrato de SALE](kit/contract/README.md) para los detalles de registro y cambios de ficha.
 
 ## Licencia
 
-El código es [MIT](LICENSE). El nombre, el logo y las ilustraciones de SALE no están incluidos (tampoco las imágenes de `.github/readme/`: quítalas del README de tu módulo), y SALE compilado (`ghcr.io/sale-mx/sale-dev`) es solo para desarrollar y probar módulos.
-
-Claude, su logo y su mascota son marcas de Anthropic. SALE no está afiliado a Anthropic ni cuenta con su respaldo.
+[MIT](LICENSE). El módulo se basa en la [plantilla de SALE](https://github.com/sale-mx/sale-modulo); SALE no está afiliado a este módulo.

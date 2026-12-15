@@ -2,7 +2,7 @@
 
 Lo propio de este repositorio que las skills `dev-*` necesitan saber. `dev-sync-skills` lo mantiene al día. Si algo aquí no coincide con el repositorio, gana el repositorio: corrige esta hoja.
 
-Last synced: 2026-12-13 (plantilla inicial)
+Last synced: 2026-12-15 (corte, efectivo y pantallas de Comisión por silla)
 
 ## 1. Estructura
 
@@ -49,6 +49,8 @@ Sin formato fijo.
 - **Contrato:** `kit/contract/`. Lo que no esté en `capabilities.md` no existe.
 - **Identidad del comercio:** solo la da SALE con el pase (`Client.AsMerchant`). El `install_id` de la dirección no prueba nada.
 - **Propiedad:** toda consulta va acotada a una `install_id`.
+- `/catalog`, `/charges` y `/team/charges` no usan `AsMerchant`; las rutas API `/settings/*` sí.
+- El corte usa semanas lunes–domingo de `America/Mexico_City` y solo cuenta cargos con `paid_at`.
 - **Dinero:** el servidor calcula en centavos; el módulo nunca cobra ni elige a quién.
 - **Eventos:** firma revisada, repetidos descartados, en una transacción.
 - **Datos personales:** ninguno de quien paga. `payer_ref` se borra con `payer.forgotten`.
@@ -66,6 +68,9 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 | Dar por pagado algo porque la pantalla mandó `sale:proposal` | Solo `payment.paid` prueba un pago |
 | Usar `amount_cents` del evento como el total del pedido | Con una cuenta de prueba se cobra menos: el total es el que guardaste al proponer |
 | Repetir una propuesta a ciegas tras un error de red | Que la persona lo intente otra vez |
+| Un pago de SALE llega después de marcar pagado | No cambies el payout; muestra lo que falta pagarle (`pending_cents`) |
+| Marcar pagado con un importe que cambió desde que se mostró | Envía el importe visible y compáralo dentro de la transacción; si cambió, no guardes el payout |
+| Anotar efectivo fuera de la semana actual o después de liquidarla | El efectivo se fecha con `now()`: ofrece la acción solo en la semana actual y bloquéala si ya hay payout |
 
 ### 2. Separación entre comercios
 
@@ -95,6 +100,7 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 | Doble toque que repite la acción | `attempt` de `sale.js` bloquea la pantalla mientras dura |
 | Error sin salida | Di qué pasó y deja intentarlo otra vez |
 | Probarla solo en celular | El marco mide de 320 a 1440 px, y es bajo si giran el teléfono: `expectFits` en `e2e/`, y mírala |
+| Refrescar el catálogo y borrar un borrador de propinas | Recarga `loadTips()` por separado; no la llames al refrescar personas o servicios |
 | Mandar `sale:ready` sin nada que ofrecer | Sin él, SALE deja escribir el monto |
 
 ### 5. Datos y secretos
@@ -123,4 +129,4 @@ Revisa las filas que toque tu cambio mientras escribes el código, y agrega aqu�
 
 ## 10. Pantallas
 
-En `internal/*/screens/`, con los estilos de `kit/sale/ui/sale.css`.
+`internal/sillas/screens/` contiene `customer`, `team` y `settings` (Corte/Configurar). Usa URLs relativas: SALE puede montar el módulo bajo un prefijo.

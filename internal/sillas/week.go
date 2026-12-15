@@ -113,9 +113,9 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 
 	rows, err := tx.Query(ctx, `
 		SELECT s.id, s.nickname, s.active,
-			(count(c.id) FILTER (WHERE c.source <> 'cash'))::integer,
+			count(c.id)::integer,
 			(count(c.id) FILTER (WHERE c.source = 'cash'))::integer,
-			COALESCE(sum(c.service_cents) FILTER (WHERE c.source <> 'cash'), 0)::bigint,
+			COALESCE(sum(c.service_cents), 0)::bigint,
 			COALESCE(
 				array_agg(DISTINCT c.percent ORDER BY c.percent) FILTER (WHERE c.id IS NOT NULL),
 				ARRAY[]::integer[]

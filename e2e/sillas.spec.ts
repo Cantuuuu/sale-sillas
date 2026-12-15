@@ -135,6 +135,7 @@ test("the owner can note and remove a cash payment", async ({ page, browser }) =
   await expect(cut.getByText("$190.00 anotados en efectivo", { exact: true })).toBeVisible();
   const betoCard = cut.getByRole("article", { name: "Corte de Beto" });
   await expect(betoCard).toContainText("Le toca $100.00");
+  await expect(betoCard).toContainText("1 cobro · $180.00");
   await expect(betoCard).toContainText("1 en efectivo");
   const cashItem = cut.locator("#charge-list li").filter({ hasText: "Efectivo" });
   await expect(cashItem).toHaveCount(1);

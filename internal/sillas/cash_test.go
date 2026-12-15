@@ -89,7 +89,7 @@ func TestCashChargeCopiesCatalogAndSeparatesWeeklyTotals(t *testing.T) {
 			report.Charges, report.SaleCents, report.CashCents)
 	}
 	person := personInWeek(t, report, "Beto")
-	if person.Charges != 1 || person.CashCharges != 1 || person.SalesCents != 18000 ||
+	if person.Charges != 2 || person.CashCharges != 1 || person.SalesCents != 38500 ||
 		person.CommissionCents != 19250 || person.TipsCents != 1000 || person.OwedCents != 20250 {
 		t.Errorf("Beto's cut = %+v", person)
 	}

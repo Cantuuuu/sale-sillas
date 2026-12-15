@@ -159,6 +159,8 @@ test("the owner can note and remove a cash payment", async ({ page, browser }) =
   await owner.close();
 
   const cut = await openMerchantScreen(page, "sillas");
+  await expect(cut.locator("#people-list")).toHaveAttribute("aria-busy", "false");
+  await expect(cut.locator("#week-summary")).toHaveText(/^\d+ cobros · \$[\d,]+\.\d{2} con SALE$/);
   const betoCard = cut.getByRole("article", { name: "Corte de Beto" });
   await clearPayout(betoCard);
   const summary = cut.locator("#week-summary");

@@ -78,6 +78,7 @@ function renderPerson(person) {
   owed.textContent = `Le toca ${pesos(person.owed_cents)}`;
   const controls = document.createElement("div");
   controls.className = "payout-controls";
+  let payoutNotice;
 
   if (person.payout) {
     const paid = document.createElement("span");
@@ -93,6 +94,17 @@ function renderPerson(person) {
       }),
     );
     controls.append(paid, unmark);
+    if (person.pending_cents > 0) {
+      const pending = document.createElement("p");
+      pending.className = "payout-pending";
+      pending.textContent = `Falta pagarle ${pesos(person.pending_cents)}`;
+      const hint = document.createElement("p");
+      hint.className = "muted";
+      hint.textContent = "Desmarca y vuelve a marcar para liquidar todo.";
+      payoutNotice = document.createElement("div");
+      payoutNotice.className = "stack";
+      payoutNotice.append(pending, hint);
+    }
   } else {
     const mark = document.createElement("button");
     mark.type = "button";
@@ -115,6 +127,7 @@ function renderPerson(person) {
   }
 
   card.append(heading, count, commission, tips, owed, controls);
+  if (payoutNotice) card.append(payoutNotice);
   return card;
 }
 

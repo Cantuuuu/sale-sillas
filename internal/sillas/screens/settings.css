@@ -36,6 +36,13 @@
   color: var(--paid);
   font-weight: 700;
 }
+.payout-pending {
+  padding: 8px 12px;
+  border-left: 4px solid var(--brand);
+  border-radius: 8px;
+  background: var(--warning);
+  font-weight: 700;
+}
 .charge-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

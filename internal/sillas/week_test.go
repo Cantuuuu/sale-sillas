@@ -39,6 +39,7 @@ type weekPerson struct {
 	CommissionCents int64       `json:"commission_cents"`
 	TipsCents       int64       `json:"tips_cents"`
 	OwedCents       int64       `json:"owed_cents"`
+	PendingCents    int64       `json:"pending_cents"`
 	Payout          *weekPayout `json:"payout"`
 }
 
@@ -200,13 +201,13 @@ func TestWeekAggregationUsesPaidChargesRoundedCopiedPercentAndTips(t *testing.T)
 	betoPerson := personInWeek(t, report, "Beto")
 	if betoPerson.StaffID != beto || betoPerson.Charges != 1 || betoPerson.SalesCents != 18050 ||
 		fmt.Sprint(betoPerson.Percents) != "[45]" || betoPerson.CommissionCents != 8123 ||
-		betoPerson.TipsCents != 0 || betoPerson.OwedCents != 8123 {
+		betoPerson.TipsCents != 0 || betoPerson.OwedCents != 8123 || betoPerson.PendingCents != 0 {
 		t.Errorf("Beto's cut = %+v", betoPerson)
 	}
 	lupitaPerson := personInWeek(t, report, "Lupita")
 	if lupitaPerson.StaffID != lupita || lupitaPerson.Charges != 1 || lupitaPerson.SalesCents != 125 ||
 		fmt.Sprint(lupitaPerson.Percents) != "[50]" || lupitaPerson.CommissionCents != 63 ||
-		lupitaPerson.TipsCents != 2000 || lupitaPerson.OwedCents != 2063 {
+		lupitaPerson.TipsCents != 2000 || lupitaPerson.OwedCents != 2063 || lupitaPerson.PendingCents != 0 {
 		t.Errorf("Lupita's cut = %+v", lupitaPerson)
 	}
 }
@@ -305,6 +306,47 @@ func TestPayoutStoresCurrentOwedAmountAndCanBeDeleted(t *testing.T) {
 		if w.Code != http.StatusNotFound {
 			t.Errorf("%s unknown staff: %d %s", method, w.Code, w.Body)
 		}
+	}
+}
+
+func TestLatePaymentAfterPayoutShowsPendingAmount(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	staffID := m.addStaff(t, install, `{"nickname":"Beto","percent":50}`)
+	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
+	weekStart := "2026-12-14"
+
+	_, firstMetadata := proposeTeamCharge(t, m, install, staffID, serviceID)
+	markChargePaid(t, m, install, firstMetadata, time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC))
+	person := personInWeek(t, readWeek(t, m, install, weekStart), "Beto")
+
+	m.core.SignIn(&sale.Merchant{InstallID: install})
+	path := "/settings/payouts/" + staffID.String() + "?week=" + weekStart
+	body := fmt.Sprintf(`{"amount_cents":%d}`, person.OwedCents)
+	if w := m.do(http.MethodPut, path, body); w.Code != http.StatusNoContent {
+		t.Fatalf("mark payout: %d %s", w.Code, w.Body)
+	}
+
+	_, lateMetadata := proposeTeamCharge(t, m, install, staffID, serviceID)
+	markChargePaid(t, m, install, lateMetadata, time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC))
+	person = personInWeek(t, readWeek(t, m, install, weekStart), "Beto")
+
+	if person.Payout == nil || person.Payout.AmountCents != 9000 {
+		t.Fatalf("payout = %+v, want 9000 cents", person.Payout)
+	}
+	if person.OwedCents != 18000 || person.PendingCents != 9000 {
+		t.Errorf("owed = %d, pending = %d, want 18000 and 9000 cents", person.OwedCents, person.PendingCents)
+	}
+	if _, err := m.db.Exec(t.Context(), `
+		UPDATE charges SET service_cents = 100 WHERE install_id = $1 AND staff_id = $2`,
+		install, staffID,
+	); err != nil {
+		t.Fatal(err)
+	}
+	person = personInWeek(t, readWeek(t, m, install, weekStart), "Beto")
+	if person.OwedCents >= person.Payout.AmountCents || person.PendingCents != 0 {
+		t.Errorf("owed = %d, pending = %d, want less than payout %d and zero pending",
+			person.OwedCents, person.PendingCents, person.Payout.AmountCents)
 	}
 }
 

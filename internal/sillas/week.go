@@ -39,6 +39,7 @@ type weeklyPerson struct {
 	CommissionCents int64         `json:"commission_cents"`
 	TipsCents       int64         `json:"tips_cents"`
 	OwedCents       int64         `json:"owed_cents"`
+	PendingCents    int64         `json:"pending_cents"`
 	Payout          *weeklyPayout `json:"payout"`
 }
 
@@ -143,6 +144,9 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 		}
 		if payoutAmount.Valid && payoutPaidAt.Valid {
 			person.Payout = &weeklyPayout{AmountCents: payoutAmount.Int64, PaidAt: payoutPaidAt.Time}
+			if pending := person.OwedCents - payoutAmount.Int64; pending > 0 {
+				person.PendingCents = pending
+			}
 		}
 		report.People = append(report.People, person)
 	}

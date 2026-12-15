@@ -22,8 +22,11 @@ type weekReport struct {
 	End        string       `json:"end"`
 	Prev       string       `json:"prev"`
 	Next       string       `json:"next"`
+	Current    bool         `json:"current"`
 	Charges    int          `json:"charges"`
 	SalesCents int64        `json:"sales_cents"`
+	SaleCents  int64        `json:"sale_cents"`
+	CashCents  int64        `json:"cash_cents"`
 	TipsCents  int64        `json:"tips_cents"`
 	People     []weekPerson `json:"people"`
 	Items      []weekItem   `json:"items"`
@@ -34,6 +37,7 @@ type weekPerson struct {
 	Nickname        string      `json:"nickname"`
 	Active          *bool       `json:"active"`
 	Charges         int         `json:"charges"`
+	CashCharges     int         `json:"cash_charges"`
 	SalesCents      int64       `json:"sales_cents"`
 	Percents        []int       `json:"percents"`
 	CommissionCents int64       `json:"commission_cents"`
@@ -265,6 +269,19 @@ func TestWeekUsesMexicoCityBoundariesAndValidatesStart(t *testing.T) {
 	}
 	if report := readWeek(t, m, install, ""); report.Start != current {
 		t.Errorf("default week = %s, want %s", report.Start, current)
+	}
+}
+
+func TestWeekMarksOnlyCurrentWeek(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	current := readWeek(t, m, install, "")
+	if !current.Current {
+		t.Fatal("current week was not marked current")
+	}
+	previous := readWeek(t, m, install, current.Prev)
+	if previous.Current {
+		t.Fatal("previous week was marked current")
 	}
 }
 

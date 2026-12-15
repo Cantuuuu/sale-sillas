@@ -22,8 +22,11 @@ type weeklyReport struct {
 	End        string         `json:"end"`
 	Prev       string         `json:"prev"`
 	Next       string         `json:"next"`
+	Current    bool           `json:"current"`
 	Charges    int            `json:"charges"`
 	SalesCents int64          `json:"sales_cents"`
+	SaleCents  int64          `json:"sale_cents"`
+	CashCents  int64          `json:"cash_cents"`
 	TipsCents  int64          `json:"tips_cents"`
 	People     []weeklyPerson `json:"people"`
 	Items      []weeklyItem   `json:"items"`
@@ -34,6 +37,7 @@ type weeklyPerson struct {
 	Nickname        string        `json:"nickname"`
 	Active          bool          `json:"active"`
 	Charges         int           `json:"charges"`
+	CashCharges     int           `json:"cash_charges"`
 	SalesCents      int64         `json:"sales_cents"`
 	Percents        []int         `json:"percents"`
 	CommissionCents int64         `json:"commission_cents"`
@@ -92,19 +96,33 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 		People: make([]weeklyPerson, 0),
 		Items:  make([]weeklyItem, 0),
 	}
+	var currentStart time.Time
 	if err := tx.QueryRow(ctx, `
-		SELECT count(*)::integer, COALESCE(sum(service_cents), 0)::bigint, COALESCE(sum(tip_cents), 0)::bigint
+		SELECT date_trunc('week', now() AT TIME ZONE 'America/Mexico_City')::date`,
+	).Scan(&currentStart); err != nil {
+		return weeklyReport{}, fmt.Errorf("read current week: %w", err)
+	}
+	report.Current = currentStart.Format("2006-01-02") == date
+	if err := tx.QueryRow(ctx, `
+		SELECT
+			(count(*) FILTER (WHERE source <> 'cash'))::integer,
+			COALESCE(sum(service_cents) FILTER (WHERE source <> 'cash'), 0)::bigint,
+			COALESCE(sum(tip_cents), 0)::bigint,
+			COALESCE(sum(service_cents + tip_cents) FILTER (WHERE source <> 'cash'), 0)::bigint,
+			COALESCE(sum(service_cents + tip_cents) FILTER (WHERE source = 'cash'), 0)::bigint
 		FROM charges
 		WHERE install_id = $1 AND paid_at IS NOT NULL
 			AND paid_at >= ($2::date::timestamp AT TIME ZONE 'America/Mexico_City')
 			AND paid_at < (($2::date + 7)::timestamp AT TIME ZONE 'America/Mexico_City')`,
 		install, date,
-	).Scan(&report.Charges, &report.SalesCents, &report.TipsCents); err != nil {
+	).Scan(&report.Charges, &report.SalesCents, &report.TipsCents, &report.SaleCents, &report.CashCents); err != nil {
 		return weeklyReport{}, fmt.Errorf("read weekly totals: %w", err)
 	}
 
 	rows, err := tx.Query(ctx, `
-		SELECT s.id, s.nickname, s.active, count(c.id)::integer,
+		SELECT s.id, s.nickname, s.active,
+			count(c.id)::integer,
+			(count(c.id) FILTER (WHERE c.source = 'cash'))::integer,
 			COALESCE(sum(c.service_cents), 0)::bigint,
 			COALESCE(
 				array_agg(DISTINCT c.percent ORDER BY c.percent) FILTER (WHERE c.id IS NOT NULL),
@@ -134,7 +152,7 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 		var payoutAmount sql.NullInt64
 		var payoutPaidAt sql.NullTime
 		if err := rows.Scan(
-			&person.StaffID, &person.Nickname, &person.Active, &person.Charges, &person.SalesCents, &person.Percents,
+			&person.StaffID, &person.Nickname, &person.Active, &person.Charges, &person.CashCharges, &person.SalesCents, &person.Percents,
 			&person.CommissionCents, &person.TipsCents, &person.OwedCents, &payoutAmount, &payoutPaidAt,
 		); err != nil {
 			return weeklyReport{}, fmt.Errorf("scan weekly person: %w", err)
@@ -189,6 +207,50 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 		return weeklyReport{}, fmt.Errorf("commit weekly read: %w", err)
 	}
 	return report, nil
+}
+
+func (s *Service) deleteCashCharge(ctx context.Context, install, chargeID uuid.UUID) error {
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return err
+		}
+		var staffID uuid.UUID
+		var week time.Time
+		err := tx.QueryRow(ctx, `
+			SELECT staff_id,
+				date_trunc('week', paid_at AT TIME ZONE 'America/Mexico_City')::date
+			FROM charges
+			WHERE install_id = $1 AND id = $2 AND source = 'cash' AND paid_at IS NOT NULL
+			FOR UPDATE`,
+			install, chargeID,
+		).Scan(&staffID, &week)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read cash charge: %w", err)
+		}
+		var paid bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM payouts
+				WHERE install_id = $1 AND staff_id = $2 AND week_start = $3
+			)`,
+			install, staffID, week,
+		).Scan(&paid); err != nil {
+			return fmt.Errorf("check cash payout: %w", err)
+		}
+		if paid {
+			return ErrPayoutConflict
+		}
+		if _, err := tx.Exec(ctx, `
+			DELETE FROM charges WHERE install_id = $1 AND id = $2 AND source = 'cash'`,
+			install, chargeID,
+		); err != nil {
+			return fmt.Errorf("delete cash charge: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *Service) savePayout(ctx context.Context, install, staffID uuid.UUID, week time.Time, displayedAmount int64) error {

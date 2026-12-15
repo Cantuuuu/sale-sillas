@@ -115,6 +115,62 @@ async function ensureTips(settings: FrameLocator) {
   await expect(settings.getByRole("status")).toHaveText("Guardado.");
 }
 
+test("the owner can note and remove a cash payment", async ({ page, browser }) => {
+  await mkdir(shotsDirectory, { recursive: true });
+  const owner = await browser.newPage();
+  const settings = await openMerchantScreen(owner, "sillas");
+  await openConfiguration(settings);
+  await ensureCatalog(settings);
+  await owner.close();
+
+  const cut = await openMerchantScreen(page, "sillas");
+  const cashOpen = cut.getByRole("button", { name: "Anotar efectivo", exact: true });
+  const cashForm = cut.locator("#cash-form");
+  await expect(cashOpen).toBeVisible();
+  await cashOpen.click();
+  await expect(cashForm).toBeVisible();
+  await cut.getByRole("button", { name: "Semana anterior" }).click();
+  await expect(cashOpen).toBeHidden();
+  await expect(cashForm).toBeHidden();
+  await cut.getByRole("button", { name: "Semana siguiente" }).click();
+  await expect(cashOpen).toBeVisible();
+  await cashOpen.click();
+  const form = cut.locator("#cash-form");
+  await form.getByRole("radio", { name: "Beto", exact: true }).check();
+  await form.getByRole("radio", { name: /Corte/ }).check();
+  await form.getByLabel("Propina en pesos").fill("10");
+  await form.getByRole("button", { name: "Guardar", exact: true }).click();
+
+  await expect(cut.getByText("0 cobros · $0.00 con SALE", { exact: true })).toBeVisible();
+  await expect(cut.getByText("$190.00 anotados en efectivo", { exact: true })).toBeVisible();
+  const betoCard = cut.getByRole("article", { name: "Corte de Beto" });
+  await expect(betoCard).toContainText("Le toca $100.00");
+  await expect(betoCard).toContainText("1 cobro · $180.00");
+  await expect(betoCard).toContainText("1 en efectivo");
+  const cashItem = cut.locator("#charge-list li").filter({ hasText: "Efectivo" });
+  await expect(cashItem).toHaveCount(1);
+  await expect(cashItem.getByRole("button", { name: "Borrar", exact: true })).toBeVisible();
+
+  const screenshot = await browser.newPage();
+  await openMerchantScreen(screenshot, "sillas");
+  await captureScreen(screenshot, "efectivo", async (screen) => {
+    await screen.getByRole("button", { name: "Anotar efectivo", exact: true }).click();
+    await expect(screen.locator("#cash-form")).toBeVisible();
+    await screen.getByLabel("Propina en pesos").fill("10");
+  });
+  await screenshot.close();
+
+  await cashItem.getByRole("button", { name: "Borrar", exact: true }).click();
+  await expect(
+    cashItem.getByText("¿Borras este cobro en efectivo?", { exact: true }),
+  ).toBeVisible();
+  await cashItem.getByRole("button", { name: "Confirmar", exact: true }).click();
+  await expect(cut.getByText("$190.00 anotados en efectivo", { exact: true })).toBeHidden();
+  await expect(
+    cut.getByText("Esta semana todavía no hay cobros pagados.", { exact: true }),
+  ).toBeVisible();
+});
+
 async function captureScreen(page: Page, name: string, prepare?: (screen: Page) => Promise<void>) {
   const url = await page.locator("iframe").getAttribute("src");
   await page.goto(String(url));

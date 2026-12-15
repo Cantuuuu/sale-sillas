@@ -17,6 +17,15 @@
   font-size: 20px;
   font-weight: 700;
 }
+.week-cash-summary {
+  margin-top: -12px;
+  font-weight: 700;
+}
+.cash-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .cut-columns {
   align-items: start;
 }
@@ -67,6 +76,9 @@
   background: #fff;
   color: inherit;
   font: inherit;
+}
+.cash-charge-label {
+  color: var(--muted);
 }
 @media (max-width: 480px) {
   .charge-item {

@@ -90,6 +90,13 @@ type TeamCharge struct {
 	ExtraIDs  []uuid.UUID `json:"extra_ids"`
 }
 
+type CashCharge struct {
+	StaffID   uuid.UUID
+	ServiceID uuid.UUID
+	ExtraIDs  []uuid.UUID
+	TipCents  int64
+}
+
 type CustomerCharge struct {
 	InstallID uuid.UUID
 	StaffID   uuid.UUID
@@ -108,37 +115,17 @@ func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharg
 
 	var staff Staff
 	var service ServiceItem
-	lines := make([]chargeLine, 0, 1+len(charge.ExtraIDs))
+	var lines []chargeLine
+	var total int64
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var err error
 		staff, service, err = loadChargeItems(ctx, tx, charge.InstallID, charge.StaffID, charge.ServiceID)
 		if err != nil {
 			return err
 		}
-		lines = append(lines, chargeLine{Name: service.Name, PriceCents: service.PriceCents})
-
-		seen := make(map[uuid.UUID]struct{}, len(charge.ExtraIDs))
-		for _, id := range charge.ExtraIDs {
-			if id == uuid.Nil {
-				return ErrInvalidCharge
-			}
-			if _, exists := seen[id]; exists {
-				return ErrInvalidCharge
-			}
-			seen[id] = struct{}{}
-			var extra chargeLine
-			err := tx.QueryRow(ctx, `
-				SELECT name, price_cents FROM services
-				WHERE install_id = $1 AND id = $2 AND kind = 'extra' AND active`,
-				charge.InstallID, id,
-			).Scan(&extra.Name, &extra.PriceCents)
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrCatalogChanged
-			}
-			if err != nil {
-				return fmt.Errorf("read extra: %w", err)
-			}
-			lines = append(lines, extra)
+		lines, total, err = loadChargeLines(ctx, tx, charge.InstallID, service, charge.ExtraIDs)
+		if err != nil {
+			return err
 		}
 		return nil
 	})
@@ -146,10 +133,6 @@ func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharg
 		return "", err
 	}
 
-	var total int64
-	for _, line := range lines {
-		total += line.PriceCents
-	}
 	id := uuid.New()
 	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
 		SessionToken: pass,
@@ -169,6 +152,56 @@ func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharg
 		return "", fmt.Errorf("save charge: %w", err)
 	}
 	return proposalID, nil
+}
+
+func (s *Service) RecordCash(ctx context.Context, install uuid.UUID, charge CashCharge) (uuid.UUID, error) {
+	if install == uuid.Nil || charge.StaffID == uuid.Nil || charge.ServiceID == uuid.Nil || len(charge.ExtraIDs) > maxChargeExtras {
+		return uuid.Nil, ErrInvalidCharge
+	}
+	if charge.TipCents < 0 || charge.TipCents > maxTipCents || charge.TipCents%100 != 0 {
+		return uuid.Nil, ErrInvalidTip
+	}
+
+	id := uuid.New()
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock cash charge: %w", err)
+		}
+		staff, service, err := loadChargeItems(ctx, tx, install, charge.StaffID, charge.ServiceID)
+		if err != nil {
+			return err
+		}
+		var payoutExists bool
+		if err := tx.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM payouts
+				WHERE install_id = $1 AND staff_id = $2
+					AND week_start = date_trunc('week', now() AT TIME ZONE 'America/Mexico_City')::date
+			)`,
+			install, staff.ID,
+		).Scan(&payoutExists); err != nil {
+			return fmt.Errorf("check cash payout: %w", err)
+		}
+		if payoutExists {
+			return ErrPayoutConflict
+		}
+		lines, total, err := loadChargeLines(ctx, tx, install, service, charge.ExtraIDs)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO charges (id, install_id, staff_id, percent, lines, service_cents, tip_cents, source, paid_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, 'cash', now())`,
+			id, install, staff.ID, staff.Percent, lines, total, charge.TipCents,
+		); err != nil {
+			return fmt.Errorf("save cash charge: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return id, nil
 }
 
 func (s *Service) ProposeCustomer(ctx context.Context, pass string, charge CustomerCharge) (string, error) {
@@ -246,6 +279,41 @@ func loadChargeItems(ctx context.Context, tx pgx.Tx, install, staffID, serviceID
 		return Staff{}, ServiceItem{}, fmt.Errorf("read service: %w", err)
 	}
 	return staff, service, nil
+}
+
+func loadChargeLines(ctx context.Context, tx pgx.Tx, install uuid.UUID, service ServiceItem, extraIDs []uuid.UUID) ([]chargeLine, int64, error) {
+	if len(extraIDs) > maxChargeExtras {
+		return nil, 0, ErrInvalidCharge
+	}
+
+	lines := make([]chargeLine, 0, 1+len(extraIDs))
+	lines = append(lines, chargeLine{Name: service.Name, PriceCents: service.PriceCents})
+	total := service.PriceCents
+	seen := make(map[uuid.UUID]struct{}, len(extraIDs))
+	for _, id := range extraIDs {
+		if id == uuid.Nil {
+			return nil, 0, ErrInvalidCharge
+		}
+		if _, exists := seen[id]; exists {
+			return nil, 0, ErrInvalidCharge
+		}
+		seen[id] = struct{}{}
+		var extra chargeLine
+		err := tx.QueryRow(ctx, `
+			SELECT name, price_cents FROM services
+			WHERE install_id = $1 AND id = $2 AND kind = 'extra' AND active`,
+			install, id,
+		).Scan(&extra.Name, &extra.PriceCents)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, 0, ErrCatalogChanged
+		}
+		if err != nil {
+			return nil, 0, fmt.Errorf("read extra: %w", err)
+		}
+		lines = append(lines, extra)
+		total += extra.PriceCents
+	}
+	return lines, total, nil
 }
 
 func readTipAmounts(ctx context.Context, queryer tipQueryer, install uuid.UUID) ([]int64, error) {

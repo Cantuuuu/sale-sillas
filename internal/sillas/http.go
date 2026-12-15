@@ -3,6 +3,7 @@ package sillas
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -24,6 +25,121 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /settings/services/{id}", s.sale.AsMerchant(s.log, s.deactivateService))
 	mux.HandleFunc("GET /settings/tips", s.sale.AsMerchant(s.log, s.readTips))
 	mux.HandleFunc("PUT /settings/tips", s.sale.AsMerchant(s.log, s.updateTips))
+	mux.HandleFunc("GET /settings/week", s.sale.AsMerchant(s.log, s.readWeek))
+	mux.HandleFunc("PUT /settings/payouts/{staff_id}", s.sale.AsMerchant(s.log, s.markPayout))
+	mux.HandleFunc("DELETE /settings/payouts/{staff_id}", s.sale.AsMerchant(s.log, s.unmarkPayout))
+	mux.HandleFunc("PUT /settings/charges/{id}/staff", s.sale.AsMerchant(s.log, s.reassignCharge))
+}
+
+func (s *Service) readWeek(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	start, err := s.weekFromQuery(r, "start", true)
+	if err != nil {
+		s.replyWeekError(w, err, "No encontramos el corte.")
+		return
+	}
+	report, err := s.loadWeek(r.Context(), merchant.InstallID, start)
+	if err != nil {
+		s.replyWeekError(w, err, "No encontramos el corte.")
+		return
+	}
+	sale.Reply(w, http.StatusOK, report)
+}
+
+func (s *Service) markPayout(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	staffID, err := uuid.Parse(r.PathValue("staff_id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa a la persona.")
+		return
+	}
+	var in struct {
+		AmountCents *int64 `json:"amount_cents"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if in.AmountCents == nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa el corte.")
+		return
+	}
+	week, err := s.weekFromQuery(r, "week", false)
+	if err != nil {
+		s.replyWeekError(w, err, "No encontramos a esa persona.")
+		return
+	}
+	if err := s.savePayout(r.Context(), merchant.InstallID, staffID, week, *in.AmountCents); err != nil {
+		s.replyWeekError(w, err, "No encontramos a esa persona.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) unmarkPayout(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	staffID, err := uuid.Parse(r.PathValue("staff_id"))
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa a la persona.")
+		return
+	}
+	week, err := s.weekFromQuery(r, "week", false)
+	if err != nil {
+		s.replyWeekError(w, err, "No encontramos a esa persona.")
+		return
+	}
+	if err := s.deletePayout(r.Context(), merchant.InstallID, staffID, week); err != nil {
+		s.replyWeekError(w, err, "No encontramos a esa persona.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) reassignCharge(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	chargeID, err := pathID(r)
+	if err != nil {
+		sale.ReplyError(w, http.StatusBadRequest, "No encontramos ese cobro.")
+		return
+	}
+	var in struct {
+		StaffID uuid.UUID `json:"staff_id"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if in.StaffID == uuid.Nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa a la persona.")
+		return
+	}
+	if err := s.reassignPaidCharge(r.Context(), merchant.InstallID, chargeID, in.StaffID); err != nil {
+		s.replyWeekError(w, err, "No encontramos ese cobro o esa persona.")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Service) weekFromQuery(r *http.Request, key string, defaultCurrent bool) (time.Time, error) {
+	if !r.URL.Query().Has(key) {
+		if !defaultCurrent {
+			return time.Time{}, ErrInvalidWeek
+		}
+		return s.currentWeekStart(r.Context())
+	}
+	return parseWeekStart(r.URL.Query().Get(key))
+}
+
+func (s *Service) replyWeekError(w http.ResponseWriter, err error, notFound string) {
+	switch {
+	case errors.Is(err, ErrInvalidWeek):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa la semana.")
+	case errors.Is(err, ErrInvalidStaff):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa a la persona.")
+	case errors.Is(err, ErrPayoutConflict):
+		sale.ReplyError(w, http.StatusConflict, "Ya marcaste pagada esa semana. Desmárcala para cambiarlo.")
+	case errors.Is(err, ErrPayoutChanged):
+		sale.ReplyError(w, http.StatusConflict, "El corte cambió. Revísalo y vuelve a marcar.")
+	case errors.Is(err, ErrNotFound):
+		sale.ReplyError(w, http.StatusNotFound, notFound)
+	default:
+		s.log.Error("weekly cut operation failed", "error", err)
+		sale.ReplyError(w, http.StatusInternalServerError, "Algo falló. Intenta otra vez.")
+	}
 }
 
 func (s *Service) readTips(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {

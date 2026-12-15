@@ -3,76 +3,106 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Configura tu equipo</title>
+    <title>Corte semanal</title>
     <link rel="stylesheet" href="ui/sale.css" />
+    <link rel="stylesheet" href="settings.css" />
     <script type="module" src="settings.js"></script>
   </head>
   <body class="full merchant">
     <main class="stack">
-      <header class="stack">
-        <h1>Configura tu equipo</h1>
-        <p class="muted">Agrega personas, servicios y extras para cobrar.</p>
-      </header>
+      <div class="choices" role="group" aria-label="Secciones del comercio">
+        <label><input name="merchant-view" type="radio" value="cut" checked />Corte</label>
+        <label><input name="merchant-view" type="radio" value="configuration" />Configurar</label>
+      </div>
       <p id="problem" class="problem" role="alert" hidden></p>
       <button id="retry" type="button" hidden>Intentar otra vez</button>
-      <div class="columns">
+      <section id="cut-view" class="stack">
+        <header class="stack">
+          <h1>Corte semanal</h1>
+          <div class="week-navigation">
+            <button id="previous-week" type="button" aria-label="Semana anterior">‹</button>
+            <h2 id="week-label" aria-live="polite"></h2>
+            <button id="next-week" type="button" aria-label="Semana siguiente">›</button>
+          </div>
+          <p id="week-summary" class="week-summary"></p>
+          <p class="muted">Solo cuenta los cobros hechos con este módulo.</p>
+        </header>
+        <p id="week-loading" class="muted" role="status">Cargando el corte…</p>
+        <p id="week-empty" class="card" hidden>Esta semana todavía no hay cobros pagados.</p>
+        <div class="columns cut-columns">
+          <section class="stack" aria-label="Corte por persona">
+            <div id="people-list" class="stack" aria-busy="true"></div>
+          </section>
+          <section class="stack" aria-labelledby="charges-heading">
+            <h2 id="charges-heading">Cobros de la semana</h2>
+            <ul id="charge-list" class="stack" aria-busy="true"></ul>
+          </section>
+        </div>
+      </section>
+      <section id="configuration-view" class="stack" hidden>
+        <header class="stack">
+          <h1>Configura tu equipo</h1>
+          <p class="muted">Agrega personas, servicios y extras para cobrar.</p>
+        </header>
+        <div class="columns">
+          <section class="stack">
+            <h2>Personas</h2>
+            <form id="staff-form" class="stack">
+              <label>
+                Apodo
+                <input name="nickname" autocomplete="off" maxlength="20" required />
+              </label>
+              <label>
+                Comisión (%)
+                <input name="percent" type="number" min="0" max="100" step="1" value="0" required />
+              </label>
+              <button class="primary" type="submit">Agregar persona</button>
+            </form>
+            <ul id="staff-list" class="stack" aria-label="Personas" aria-busy="true"></ul>
+          </section>
+          <section class="stack">
+            <h2>Servicios y extras</h2>
+            <form id="service-form" class="stack">
+              <label>
+                Nombre
+                <input name="name" autocomplete="off" maxlength="40" required />
+              </label>
+              <label>
+                Precio en pesos
+                <input name="price" type="number" min="1" max="20000" step="0.01" required />
+              </label>
+              <fieldset class="stack">
+                <legend>Tipo</legend>
+                <div class="choices">
+                  <label><input name="kind" type="radio" value="service" checked />Servicio</label>
+                  <label><input name="kind" type="radio" value="extra" />Extra</label>
+                </div>
+              </fieldset>
+              <button class="primary" type="submit">Agregar opción</button>
+            </form>
+            <ul id="service-list" class="stack" aria-label="Servicios y extras" aria-busy="true"></ul>
+          </section>
+        </div>
         <section class="stack">
-          <h2>Personas</h2>
-          <form id="staff-form" class="stack">
+          <h2>Propinas</h2>
+          <p class="muted">Tu cliente la elige si quiere. Empieza en «Sin propina».</p>
+          <form id="tips-form" class="stack" aria-busy="true">
             <label>
-              Apodo
-              <input name="nickname" autocomplete="off" maxlength="20" required />
+              Monto 1 en pesos
+              <input name="amount1" type="number" min="1" max="1000" step="1" />
             </label>
             <label>
-              Comisión (%)
-              <input name="percent" type="number" min="0" max="100" step="1" value="0" required />
+              Monto 2 en pesos
+              <input name="amount2" type="number" min="1" max="1000" step="1" />
             </label>
-            <button class="primary" type="submit">Agregar persona</button>
+            <label>
+              Monto 3 en pesos
+              <input name="amount3" type="number" min="1" max="1000" step="1" />
+            </label>
+            <button type="submit">Guardar propinas</button>
           </form>
-          <ul id="staff-list" class="stack" aria-label="Personas" aria-busy="true"></ul>
+          <p id="tips-saved" class="muted" role="status" hidden>Guardado.</p>
         </section>
-        <section class="stack">
-          <h2>Servicios y extras</h2>
-          <form id="service-form" class="stack">
-            <label>
-              Nombre
-              <input name="name" autocomplete="off" maxlength="40" required />
-            </label>
-            <label>
-              Precio en pesos
-              <input name="price" type="number" min="1" max="20000" step="0.01" required />
-            </label>
-            <fieldset class="stack">
-              <legend>Tipo</legend>
-              <div class="choices">
-                <label><input name="kind" type="radio" value="service" checked />Servicio</label>
-                <label><input name="kind" type="radio" value="extra" />Extra</label>
-              </div>
-            </fieldset>
-            <button class="primary" type="submit">Agregar opción</button>
-          </form>
-          <ul id="service-list" class="stack" aria-label="Servicios y extras" aria-busy="true"></ul>
-        </section>
-      </div>
-      <section class="stack">
-        <h2>Propinas</h2>
-        <p class="muted">Tu cliente la elige si quiere. Empieza en «Sin propina».</p>
-        <form id="tips-form" class="stack" aria-busy="true">
-          <label>
-            Monto 1 en pesos
-            <input name="amount1" type="number" min="1" max="1000" step="1" />
-          </label>
-          <label>
-            Monto 2 en pesos
-            <input name="amount2" type="number" min="1" max="1000" step="1" />
-          </label>
-          <label>
-            Monto 3 en pesos
-            <input name="amount3" type="number" min="1" max="1000" step="1" />
-          </label>
-          <button type="submit">Guardar propinas</button>
-        </form>
-        <p id="tips-saved" class="muted" role="status" hidden>Guardado.</p>
       </section>
     </main>
   </body>

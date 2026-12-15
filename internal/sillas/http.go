@@ -51,12 +51,22 @@ func (s *Service) markPayout(w http.ResponseWriter, r *http.Request, merchant sa
 		sale.ReplyError(w, http.StatusBadRequest, "Revisa a la persona.")
 		return
 	}
+	var in struct {
+		AmountCents *int64 `json:"amount_cents"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if in.AmountCents == nil {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa el corte.")
+		return
+	}
 	week, err := s.weekFromQuery(r, "week", false)
 	if err != nil {
 		s.replyWeekError(w, err, "No encontramos a esa persona.")
 		return
 	}
-	if err := s.savePayout(r.Context(), merchant.InstallID, staffID, week); err != nil {
+	if err := s.savePayout(r.Context(), merchant.InstallID, staffID, week, *in.AmountCents); err != nil {
 		s.replyWeekError(w, err, "No encontramos a esa persona.")
 		return
 	}
@@ -122,6 +132,8 @@ func (s *Service) replyWeekError(w http.ResponseWriter, err error, notFound stri
 		sale.ReplyError(w, http.StatusBadRequest, "Revisa a la persona.")
 	case errors.Is(err, ErrPayoutConflict):
 		sale.ReplyError(w, http.StatusConflict, "Ya marcaste pagada esa semana. Desmárcala para cambiarlo.")
+	case errors.Is(err, ErrPayoutChanged):
+		sale.ReplyError(w, http.StatusConflict, "El corte cambió. Revísalo y vuelve a marcar.")
 	case errors.Is(err, ErrNotFound):
 		sale.ReplyError(w, http.StatusNotFound, notFound)
 	default:

@@ -14,6 +14,7 @@ import (
 var (
 	ErrInvalidWeek    = errors.New("invalid week")
 	ErrPayoutConflict = errors.New("payout blocks reassignment")
+	ErrPayoutChanged  = errors.New("payout amount changed")
 )
 
 type weeklyReport struct {
@@ -185,7 +186,7 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 	return report, nil
 }
 
-func (s *Service) savePayout(ctx context.Context, install, staffID uuid.UUID, week time.Time) error {
+func (s *Service) savePayout(ctx context.Context, install, staffID uuid.UUID, week time.Time, displayedAmount int64) error {
 	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if err := lockInstall(ctx, tx, install); err != nil {
 			return err
@@ -210,6 +211,9 @@ func (s *Service) savePayout(ctx context.Context, install, staffID uuid.UUID, we
 			install, staffID, week.Format("2006-01-02"),
 		).Scan(&amount); err != nil {
 			return fmt.Errorf("calculate payout: %w", err)
+		}
+		if amount != displayedAmount {
+			return ErrPayoutChanged
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO payouts (install_id, staff_id, week_start, amount_cents)

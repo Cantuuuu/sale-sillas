@@ -93,7 +93,15 @@ function renderPerson(person) {
     mark.textContent = "Marcar pagado";
     mark.addEventListener("click", () =>
       attempt(async () => {
-        await call("PUT", `settings/payouts/${person.staff_id}?week=${week.start}`);
+        try {
+          await call("PUT", `settings/payouts/${person.staff_id}?week=${week.start}`, {
+            amount_cents: person.owed_cents,
+          });
+        } catch (error) {
+          if (error.status !== 409) throw error;
+          await loadWeek(week.start);
+          throw error;
+        }
         await loadWeek(week.start);
       }),
     );

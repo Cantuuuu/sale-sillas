@@ -257,7 +257,7 @@ func TestPayoutStoresCurrentOwedAmountAndCanBeDeleted(t *testing.T) {
 
 	m.core.SignIn(&sale.Merchant{InstallID: install})
 	path := "/settings/payouts/" + staffID.String() + "?week=2026-12-14"
-	if w := m.do(http.MethodPut, path, `{"amount_cents":1}`); w.Code != http.StatusNoContent {
+	if w := m.do(http.MethodPut, path, `{"amount_cents":9000}`); w.Code != http.StatusNoContent {
 		t.Fatalf("mark payout: %d %s", w.Code, w.Body)
 	}
 	report := readWeek(t, m, install, "2026-12-14")
@@ -277,10 +277,55 @@ func TestPayoutStoresCurrentOwedAmountAndCanBeDeleted(t *testing.T) {
 		t.Errorf("payout after delete = %+v, want nil", payout)
 	}
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
-		w := m.do(method, "/settings/payouts/"+uuid.NewString()+"?week=2026-12-14", "")
+		body := ""
+		if method == http.MethodPut {
+			body = `{"amount_cents":9000}`
+		}
+		w := m.do(method, "/settings/payouts/"+uuid.NewString()+"?week=2026-12-14", body)
 		if w.Code != http.StatusNotFound {
 			t.Errorf("%s unknown staff: %d %s", method, w.Code, w.Body)
 		}
+	}
+}
+
+func TestPayoutRequiresDisplayedAmountAndRejectsStaleCut(t *testing.T) {
+	m := newModule(t)
+	install := uuid.New()
+	staffID := m.addStaff(t, install, `{"nickname":"Beto","percent":50}`)
+	serviceID := m.addService(t, install, `{"name":"Corte","price_cents":18000,"kind":"service"}`)
+	weekStart := "2026-12-14"
+	path := "/settings/payouts/" + staffID.String() + "?week=" + weekStart
+
+	_, firstMetadata := proposeTeamCharge(t, m, install, staffID, serviceID)
+	markChargePaid(t, m, install, firstMetadata, time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC))
+	displayed := personInWeek(t, readWeek(t, m, install, weekStart), "Beto").OwedCents
+
+	m.core.SignIn(&sale.Merchant{InstallID: install})
+	for _, body := range []string{"", `{}`} {
+		if w := m.do(http.MethodPut, path, body); w.Code != http.StatusBadRequest {
+			t.Errorf("mark payout with missing amount %q: %d %s", body, w.Code, w.Body)
+		}
+	}
+
+	_, secondMetadata := proposeTeamCharge(t, m, install, staffID, serviceID)
+	markChargePaid(t, m, install, secondMetadata, time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC))
+	staleBody := fmt.Sprintf(`{"amount_cents":%d}`, displayed)
+	if w := m.do(http.MethodPut, path, staleBody); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "El corte cambió. Revísalo y vuelve a marcar.") {
+		t.Fatalf("mark with stale amount: %d %s", w.Code, w.Body)
+	}
+	if payout := personInWeek(t, readWeek(t, m, install, weekStart), "Beto").Payout; payout != nil {
+		t.Fatalf("stale amount created payout: %+v", payout)
+	}
+
+	current := personInWeek(t, readWeek(t, m, install, weekStart), "Beto").OwedCents
+	currentBody := fmt.Sprintf(`{"amount_cents":%d}`, current)
+	if w := m.do(http.MethodPut, path, currentBody); w.Code != http.StatusNoContent {
+		t.Fatalf("mark with current amount: %d %s", w.Code, w.Body)
+	}
+	if payout := personInWeek(t, readWeek(t, m, install, weekStart), "Beto").Payout; payout == nil ||
+		payout.AmountCents != current {
+		t.Errorf("payout = %+v, want %d cents", payout, current)
 	}
 }
 
@@ -308,7 +353,7 @@ func TestReassignUsesNewPercentAndRequiresBothPeopleUnpaid(t *testing.T) {
 		t.Fatalf("reassign to inactive staff: %d %s", w.Code, w.Body)
 	}
 
-	if w := m.do(http.MethodPut, "/settings/payouts/"+beto.String()+"?week=2026-12-14", ""); w.Code != http.StatusNoContent {
+	if w := m.do(http.MethodPut, "/settings/payouts/"+beto.String()+"?week=2026-12-14", `{"amount_cents":9000}`); w.Code != http.StatusNoContent {
 		t.Fatalf("mark Beto paid: %d %s", w.Code, w.Body)
 	}
 	body = fmt.Sprintf(`{"staff_id":%q}`, lupita)
@@ -319,7 +364,7 @@ func TestReassignUsesNewPercentAndRequiresBothPeopleUnpaid(t *testing.T) {
 	if w := m.do(http.MethodDelete, "/settings/payouts/"+beto.String()+"?week=2026-12-14", ""); w.Code != http.StatusNoContent {
 		t.Fatalf("unmark Beto: %d %s", w.Code, w.Body)
 	}
-	if w := m.do(http.MethodPut, "/settings/payouts/"+lupita.String()+"?week=2026-12-14", ""); w.Code != http.StatusNoContent {
+	if w := m.do(http.MethodPut, "/settings/payouts/"+lupita.String()+"?week=2026-12-14", `{"amount_cents":0}`); w.Code != http.StatusNoContent {
 		t.Fatalf("mark Lupita paid: %d %s", w.Code, w.Body)
 	}
 	if w := m.do(http.MethodPut, path, body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "Ya marcaste pagada esa semana. Desmárcala para cambiarlo.") {
@@ -370,7 +415,7 @@ func TestAnotherMerchantCannotReadOrChangeWeeklyCut(t *testing.T) {
 		t.Errorf("other merchant sees owner's people: %+v", report.People)
 	}
 	m.core.SignIn(&sale.Merchant{InstallID: other})
-	if w := m.do(http.MethodPut, "/settings/payouts/"+ownerStaff.String()+"?week=2026-12-14", ""); w.Code != http.StatusNotFound {
+	if w := m.do(http.MethodPut, "/settings/payouts/"+ownerStaff.String()+"?week=2026-12-14", `{"amount_cents":0}`); w.Code != http.StatusNotFound {
 		t.Errorf("marked another merchant's payout: %d %s", w.Code, w.Body)
 	}
 	if w := m.do(http.MethodDelete, "/settings/payouts/"+ownerStaff.String()+"?week=2026-12-14", ""); w.Code != http.StatusNotFound {

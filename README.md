@@ -6,7 +6,7 @@ Para barberías y estéticas: registra quién atendió cada cobro, calcula su co
 
 ### Cliente
 
-Quien paga elige a quién le atendió, el servicio y, si quiere, una propina.
+Quien paga elige quién lo atendió, el servicio y, si quiere, una propina.
 
 ![Cliente: Lupita, Corte y $20 de propina; paga $200.00](docs/capturas/customer-390.png)
 

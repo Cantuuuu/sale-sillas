@@ -23,7 +23,7 @@ func (s *Service) registerScreens(mux *http.ServeMux) {
 	})
 	mux.HandleFunc("GET /{script}", func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("script") {
-		case "team.js", "settings.js":
+		case "customer.js", "team.js", "settings.js":
 			http.ServeFileFS(w, r, screenFiles, "screens/"+r.PathValue("script"))
 		default:
 			http.NotFound(w, r)

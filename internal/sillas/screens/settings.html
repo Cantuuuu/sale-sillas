@@ -54,6 +54,26 @@
           <ul id="service-list" class="stack" aria-label="Servicios y extras" aria-busy="true"></ul>
         </section>
       </div>
+      <section class="stack">
+        <h2>Propinas</h2>
+        <p class="muted">Tu cliente la elige si quiere. Empieza en «Sin propina».</p>
+        <form id="tips-form" class="stack">
+          <label>
+            Monto 1 en pesos
+            <input name="amount1" type="number" min="1" max="1000" step="1" />
+          </label>
+          <label>
+            Monto 2 en pesos
+            <input name="amount2" type="number" min="1" max="1000" step="1" />
+          </label>
+          <label>
+            Monto 3 en pesos
+            <input name="amount3" type="number" min="1" max="1000" step="1" />
+          </label>
+          <button type="submit">Guardar propinas</button>
+        </form>
+        <p id="tips-saved" class="muted" role="status" hidden>Guardado.</p>
+      </section>
     </main>
   </body>
 </html>

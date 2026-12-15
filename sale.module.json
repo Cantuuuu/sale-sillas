@@ -11,7 +11,7 @@
   "screens": { "customer": "/", "team": "/team", "merchant": "/settings" },
   "events": { "path": "/events" },
   "stores": [
-    "Apodos y porcentajes del equipo, servicios y precios de cada comercio",
+    "Apodos y porcentajes del equipo, propinas, servicios y precios de cada comercio",
     "Cada cobro con quién atendió, servicio, propina y si se pagó, sin datos de quien pagó",
     "Cortes semanales marcados como pagados"
   ],

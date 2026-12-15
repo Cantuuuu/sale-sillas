@@ -2,8 +2,10 @@ import { attempt, call, pesos, toCents } from "./ui/sale.js";
 
 const staffForm = document.querySelector("#staff-form");
 const serviceForm = document.querySelector("#service-form");
+const tipsForm = document.querySelector("#tips-form");
 const staffList = document.querySelector("#staff-list");
 const serviceList = document.querySelector("#service-list");
+const tipsSaved = document.querySelector("#tips-saved");
 const retry = document.querySelector("#retry");
 let staff = [];
 let services = [];
@@ -170,15 +172,25 @@ function renderServices() {
 async function load() {
   staffList.setAttribute("aria-busy", "true");
   serviceList.setAttribute("aria-busy", "true");
+  tipsSaved.hidden = true;
   try {
-    const [staffResult, servicesResult] = await Promise.all([
+    const [staffResult, servicesResult, tipsResult] = await Promise.all([
       call("GET", "settings/staff"),
       call("GET", "settings/services"),
+      call("GET", "settings/tips"),
     ]);
     staff = staffResult.staff;
     services = servicesResult.services;
     renderStaff();
     renderServices();
+    for (const [index, input] of [
+      tipsForm.elements.amount1,
+      tipsForm.elements.amount2,
+      tipsForm.elements.amount3,
+    ].entries()) {
+      const amount = tipsResult.amounts_cents[index];
+      input.value = amount === undefined ? "" : String(amount / 100);
+    }
   } finally {
     staffList.setAttribute("aria-busy", "false");
     serviceList.setAttribute("aria-busy", "false");
@@ -219,6 +231,26 @@ serviceForm.addEventListener("submit", (event) => {
     serviceForm.reset();
     serviceForm.elements.kind.value = "service";
     await refresh();
+  });
+});
+
+tipsForm.addEventListener("input", () => {
+  tipsSaved.hidden = true;
+});
+
+tipsForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  attempt(async () => {
+    const amountsCents = [
+      tipsForm.elements.amount1.value,
+      tipsForm.elements.amount2.value,
+      tipsForm.elements.amount3.value,
+    ]
+      .filter((amount) => amount !== "")
+      .map(toCents);
+    await call("PUT", "settings/tips", { amounts_cents: amountsCents });
+    await refresh();
+    tipsSaved.hidden = false;
   });
 });
 

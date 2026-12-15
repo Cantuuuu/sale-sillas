@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -20,8 +21,11 @@ const (
 	maxServices     = 100
 	maxExtras       = 20
 	maxChargeExtras = 5
+	maxTips         = 3
 	minPriceCents   = 100
 	maxPriceCents   = 2_000_000
+	minTipCents     = 100
+	maxTipCents     = 100_000
 )
 
 var (
@@ -33,6 +37,8 @@ var (
 	ErrNotFound         = errors.New("catalog item not found")
 	ErrCatalogChanged   = errors.New("catalog item is inactive")
 	ErrInvalidCharge    = errors.New("invalid charge")
+	ErrInvalidTip       = errors.New("invalid tip")
+	ErrInvalidTipConfig = errors.New("invalid tip settings")
 )
 
 type Service struct {
@@ -84,6 +90,17 @@ type TeamCharge struct {
 	ExtraIDs  []uuid.UUID `json:"extra_ids"`
 }
 
+type CustomerCharge struct {
+	InstallID uuid.UUID
+	StaffID   uuid.UUID
+	ServiceID uuid.UUID
+	TipCents  int64
+}
+
+type tipQueryer interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
 func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharge) (string, error) {
 	if charge.InstallID == uuid.Nil || charge.StaffID == uuid.Nil || charge.ServiceID == uuid.Nil || len(charge.ExtraIDs) > maxChargeExtras {
 		return "", ErrInvalidCharge
@@ -93,28 +110,10 @@ func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharg
 	var service ServiceItem
 	lines := make([]chargeLine, 0, 1+len(charge.ExtraIDs))
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `
-			SELECT id, nickname, percent FROM staff
-			WHERE install_id = $1 AND id = $2 AND active`,
-			charge.InstallID, charge.StaffID,
-		).Scan(&staff.ID, &staff.Nickname, &staff.Percent)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrCatalogChanged
-		}
+		var err error
+		staff, service, err = loadChargeItems(ctx, tx, charge.InstallID, charge.StaffID, charge.ServiceID)
 		if err != nil {
-			return fmt.Errorf("read staff: %w", err)
-		}
-
-		err = tx.QueryRow(ctx, `
-			SELECT id, name, price_cents, kind FROM services
-			WHERE install_id = $1 AND id = $2 AND kind = 'service' AND active`,
-			charge.InstallID, charge.ServiceID,
-		).Scan(&service.ID, &service.Name, &service.PriceCents, &service.Kind)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrCatalogChanged
-		}
-		if err != nil {
-			return fmt.Errorf("read service: %w", err)
+			return err
 		}
 		lines = append(lines, chargeLine{Name: service.Name, PriceCents: service.PriceCents})
 
@@ -170,6 +169,148 @@ func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharg
 		return "", fmt.Errorf("save charge: %w", err)
 	}
 	return proposalID, nil
+}
+
+func (s *Service) ProposeCustomer(ctx context.Context, pass string, charge CustomerCharge) (string, error) {
+	if charge.InstallID == uuid.Nil || charge.StaffID == uuid.Nil || charge.ServiceID == uuid.Nil {
+		return "", ErrInvalidCharge
+	}
+
+	var staff Staff
+	var service ServiceItem
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		var err error
+		staff, service, err = loadChargeItems(ctx, tx, charge.InstallID, charge.StaffID, charge.ServiceID)
+		if err != nil {
+			return err
+		}
+		amounts, err := readTipAmounts(ctx, tx, charge.InstallID)
+		if err != nil {
+			return err
+		}
+		if !validTip(charge.TipCents, amounts) {
+			return ErrInvalidTip
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+
+	id := uuid.New()
+	lines := []chargeLine{{Name: service.Name, PriceCents: service.PriceCents}}
+	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
+		SessionToken: pass,
+		InstallID:    charge.InstallID,
+		AmountCents:  service.PriceCents + charge.TipCents,
+		Concept:      conceptOf(service.Name, staff.Nickname),
+		Metadata:     map[string]string{"charge_id": id.String()},
+	})
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.db.Exec(ctx, `
+		INSERT INTO charges (id, install_id, staff_id, percent, lines, service_cents, tip_cents, source)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'customer')`,
+		id, charge.InstallID, staff.ID, staff.Percent, lines, service.PriceCents, charge.TipCents,
+	); err != nil {
+		return "", fmt.Errorf("save customer charge: %w", err)
+	}
+	return proposalID, nil
+}
+
+func loadChargeItems(ctx context.Context, tx pgx.Tx, install, staffID, serviceID uuid.UUID) (Staff, ServiceItem, error) {
+	var staff Staff
+	err := tx.QueryRow(ctx, `
+		SELECT id, nickname, percent FROM staff
+		WHERE install_id = $1 AND id = $2 AND active`,
+		install, staffID,
+	).Scan(&staff.ID, &staff.Nickname, &staff.Percent)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Staff{}, ServiceItem{}, ErrCatalogChanged
+	}
+	if err != nil {
+		return Staff{}, ServiceItem{}, fmt.Errorf("read staff: %w", err)
+	}
+
+	var service ServiceItem
+	err = tx.QueryRow(ctx, `
+		SELECT id, name, price_cents, kind FROM services
+		WHERE install_id = $1 AND id = $2 AND kind = 'service' AND active`,
+		install, serviceID,
+	).Scan(&service.ID, &service.Name, &service.PriceCents, &service.Kind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Staff{}, ServiceItem{}, ErrCatalogChanged
+	}
+	if err != nil {
+		return Staff{}, ServiceItem{}, fmt.Errorf("read service: %w", err)
+	}
+	return staff, service, nil
+}
+
+func readTipAmounts(ctx context.Context, queryer tipQueryer, install uuid.UUID) ([]int64, error) {
+	var amounts []int64
+	err := queryer.QueryRow(ctx, `
+		SELECT amounts_cents FROM tip_settings WHERE install_id = $1`, install,
+	).Scan(&amounts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []int64{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read tip settings: %w", err)
+	}
+	if amounts == nil {
+		amounts = []int64{}
+	}
+	return amounts, nil
+}
+
+func normalizeTipAmounts(amounts []int64) ([]int64, error) {
+	if len(amounts) > maxTips {
+		return nil, ErrInvalidTipConfig
+	}
+	normalized := make([]int64, len(amounts))
+	copy(normalized, amounts)
+	seen := make(map[int64]struct{}, len(normalized))
+	for _, amount := range normalized {
+		if amount < minTipCents || amount > maxTipCents || amount%100 != 0 {
+			return nil, ErrInvalidTipConfig
+		}
+		if _, exists := seen[amount]; exists {
+			return nil, ErrInvalidTipConfig
+		}
+		seen[amount] = struct{}{}
+	}
+	sort.Slice(normalized, func(i, j int) bool { return normalized[i] < normalized[j] })
+	return normalized, nil
+}
+
+func validTip(tipCents int64, amounts []int64) bool {
+	if tipCents == 0 {
+		return true
+	}
+	for _, amount := range amounts {
+		if tipCents == amount {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) saveTipAmounts(ctx context.Context, install uuid.UUID, amounts []int64) error {
+	normalized, err := normalizeTipAmounts(amounts)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.Exec(ctx, `
+		INSERT INTO tip_settings (install_id, amounts_cents)
+		VALUES ($1, $2)
+		ON CONFLICT (install_id) DO UPDATE SET amounts_cents = EXCLUDED.amounts_cents`,
+		install, normalized,
+	); err != nil {
+		return fmt.Errorf("save tip settings: %w", err)
+	}
+	return nil
 }
 
 func conceptOf(service, staff string) string {

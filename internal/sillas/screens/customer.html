@@ -3,12 +3,34 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Servicio para clientes</title>
+    <title>Paga tu servicio</title>
     <link rel="stylesheet" href="ui/sale.css" />
+    <script type="module" src="customer.js"></script>
   </head>
-  <body>
+  <body data-sale-origin="{{.SaleOrigin}}">
     <main class="stack">
-      <h1>Esta pantalla todavía no está lista para quien paga.</h1>
+      <h1>Paga tu servicio</h1>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Intentar otra vez</button>
+      <p id="empty" hidden>
+        Aquí todavía no se puede pagar con este servicio. Pídele a quien te atendió que te cobre.
+      </p>
+      <form id="customer-charge" class="stack" hidden>
+        <fieldset class="stack">
+          <legend>¿Quién te atendió?</legend>
+          <div id="staff" class="choices"></div>
+        </fieldset>
+        <fieldset class="stack">
+          <legend>Servicio</legend>
+          <div id="services" class="choices"></div>
+        </fieldset>
+        <fieldset id="tips-fieldset" class="stack" hidden>
+          <legend>Propina (opcional)</legend>
+          <div id="tips" class="choices"></div>
+        </fieldset>
+        <p>Total: <strong id="total">$0.00</strong></p>
+        <button id="charge" class="primary" type="submit" disabled>Pagar $0.00</button>
+      </form>
     </main>
   </body>
 </html>

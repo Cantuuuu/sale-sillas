@@ -12,6 +12,7 @@ import (
 func (s *Service) Routes(mux *http.ServeMux) {
 	s.registerScreens(mux)
 	mux.HandleFunc("GET /catalog", s.catalog)
+	mux.HandleFunc("POST /charges", s.proposeCustomer)
 	mux.HandleFunc("POST /team/charges", s.proposeTeam)
 	mux.HandleFunc("GET /settings/staff", s.sale.AsMerchant(s.log, s.readStaff))
 	mux.HandleFunc("POST /settings/staff", s.sale.AsMerchant(s.log, s.addStaff))
@@ -21,6 +22,35 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /settings/services", s.sale.AsMerchant(s.log, s.addService))
 	mux.HandleFunc("PUT /settings/services/{id}", s.sale.AsMerchant(s.log, s.updateService))
 	mux.HandleFunc("DELETE /settings/services/{id}", s.sale.AsMerchant(s.log, s.deactivateService))
+	mux.HandleFunc("GET /settings/tips", s.sale.AsMerchant(s.log, s.readTips))
+	mux.HandleFunc("PUT /settings/tips", s.sale.AsMerchant(s.log, s.updateTips))
+}
+
+func (s *Service) readTips(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	amounts, err := readTipAmounts(r.Context(), s.db, merchant.InstallID)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	sale.Reply(w, http.StatusOK, map[string][]int64{"amounts_cents": amounts})
+}
+
+func (s *Service) updateTips(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
+	var in struct {
+		AmountsCents *[]int64 `json:"amounts_cents"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if in.AmountsCents == nil {
+		s.fail(w, ErrInvalidTipConfig)
+		return
+	}
+	if err := s.saveTipAmounts(r.Context(), merchant.InstallID, *in.AmountsCents); err != nil {
+		s.fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Service) readStaff(w http.ResponseWriter, r *http.Request, merchant sale.Merchant) {
@@ -152,9 +182,54 @@ func (s *Service) catalog(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	tips, err := readTipAmounts(r.Context(), s.db, install)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	sale.Reply(w, http.StatusOK, map[string]any{
-		"staff": staff, "services": services, "extras": extras,
+		"staff": staff, "services": services, "extras": extras, "tips_cents": tips,
 	})
+}
+
+func (s *Service) proposeCustomer(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		InstallID uuid.UUID   `json:"install_id"`
+		StaffID   uuid.UUID   `json:"staff_id"`
+		ServiceID uuid.UUID   `json:"service_id"`
+		TipCents  *int64      `json:"tip_cents"`
+		ExtraIDs  []uuid.UUID `json:"extra_ids"`
+	}
+	if !sale.ReadJSON(w, r, &in) {
+		return
+	}
+	if len(in.ExtraIDs) > 0 {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa el servicio y sus extras.")
+		return
+	}
+	if in.TipCents == nil {
+		s.fail(w, ErrInvalidTip)
+		return
+	}
+	proposalID, err := s.ProposeCustomer(r.Context(), sale.Pass(r), CustomerCharge{
+		InstallID: in.InstallID,
+		StaffID:   in.StaffID,
+		ServiceID: in.ServiceID,
+		TipCents:  *in.TipCents,
+	})
+	if errors.Is(err, ErrInvalidCharge) {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa el servicio.")
+		return
+	}
+	if errors.Is(err, ErrInvalidTip) {
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa la propina.")
+		return
+	}
+	if errors.Is(err, ErrCatalogChanged) {
+		sale.ReplyError(w, http.StatusConflict, "El catálogo cambió. Vuelve a elegir.")
+		return
+	}
+	sale.ReplyProposal(w, s.log, proposalID, err)
 }
 
 func (s *Service) proposeTeam(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +259,10 @@ func (s *Service) fail(w http.ResponseWriter, err error) {
 		sale.ReplyError(w, http.StatusBadRequest, "Revisa el apodo y el porcentaje.")
 	case errors.Is(err, ErrInvalidService):
 		sale.ReplyError(w, http.StatusBadRequest, "Revisa el nombre y el precio.")
+	case errors.Is(err, ErrInvalidTip):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa la propina.")
+	case errors.Is(err, ErrInvalidTipConfig):
+		sale.ReplyError(w, http.StatusBadRequest, "Revisa los montos de propina.")
 	case errors.Is(err, ErrLimitReached):
 		sale.ReplyError(w, http.StatusBadRequest, "Llegaste al límite de opciones activas.")
 	case errors.Is(err, ErrDuplicateStaff):

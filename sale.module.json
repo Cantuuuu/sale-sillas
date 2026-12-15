@@ -5,7 +5,7 @@
   "name": "Comisión por silla",
   "description": "Calcula comisiones y propinas por persona, arma el corte semanal y registra el efectivo que anota el comercio.",
   "icon": "/icon.png",
-  "website": "https://github.com/Cantuuuu/sale-sillas",
+  "website": "https://github.com/crucerlabs/sale-sillas",
   "keywords": [
     "comisiones",
     "barbería",

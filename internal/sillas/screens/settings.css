@@ -1,0 +1,72 @@
+.week-navigation {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 8px;
+}
+.week-navigation h2 {
+  min-width: 0;
+  font-size: 18px;
+  text-align: center;
+}
+.week-navigation button {
+  padding: 0;
+  font-size: 26px;
+}
+.week-summary {
+  font-size: 20px;
+  font-weight: 700;
+}
+.cut-columns {
+  align-items: start;
+}
+.person-card h2 {
+  font-size: 18px;
+}
+.person-owed {
+  font-size: 20px;
+}
+.payout-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.payout-status {
+  color: var(--paid);
+  font-weight: 700;
+}
+.charge-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
+}
+.charge-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.charge-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.charge-actions select {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid #8a827d;
+  border-radius: 12px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+}
+@media (max-width: 480px) {
+  .charge-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .charge-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}

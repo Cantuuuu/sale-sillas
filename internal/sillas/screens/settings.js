@@ -7,8 +7,195 @@ const staffList = document.querySelector("#staff-list");
 const serviceList = document.querySelector("#service-list");
 const tipsSaved = document.querySelector("#tips-saved");
 const retry = document.querySelector("#retry");
+const weekView = document.querySelector("#cut-view");
+const configurationView = document.querySelector("#configuration-view");
+const weekLabel = document.querySelector("#week-label");
+const weekSummary = document.querySelector("#week-summary");
+const weekLoading = document.querySelector("#week-loading");
+const weekEmpty = document.querySelector("#week-empty");
+const peopleList = document.querySelector("#people-list");
+const chargeList = document.querySelector("#charge-list");
+const previousWeek = document.querySelector("#previous-week");
+const nextWeek = document.querySelector("#next-week");
 let staff = [];
 let services = [];
+let week = null;
+
+function dateParts(value) {
+  const date = new Date(`${value}T12:00:00Z`);
+  return {
+    day: new Intl.DateTimeFormat("es-MX", { day: "numeric", timeZone: "UTC" }).format(date),
+    month: new Intl.DateTimeFormat("es-MX", { month: "short", timeZone: "UTC" })
+      .format(date)
+      .replace(/\.$/, ""),
+  };
+}
+
+function weekTitle(start, end) {
+  const first = dateParts(start);
+  const last = dateParts(end);
+  if (first.month === last.month) return `Semana del ${first.day} al ${last.day} de ${last.month}`;
+  return `Semana del ${first.day} de ${first.month} al ${last.day} de ${last.month}`;
+}
+
+function paidAt(value) {
+  return new Intl.DateTimeFormat("es-MX", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "America/Mexico_City",
+  }).format(new Date(value));
+}
+
+function renderPerson(person) {
+  const card = document.createElement("article");
+  card.className = "card stack person-card";
+  card.setAttribute("aria-label", `Corte de ${person.nickname}`);
+  card.dataset.staffId = person.staff_id;
+
+  const heading = document.createElement("h2");
+  heading.textContent = person.nickname;
+  const count = document.createElement("p");
+  const chargeWord = person.charges === 1 ? "cobro" : "cobros";
+  count.textContent = `${person.charges} ${chargeWord} · ${pesos(person.sales_cents)}`;
+  const commission = document.createElement("p");
+  const rate =
+    person.percents.length === 0
+      ? "Sin comisión"
+      : person.percents.length === 1
+        ? `${person.percents[0]}%`
+        : "Varios %";
+  commission.textContent = `${rate} · ${pesos(person.commission_cents)}`;
+  const tips = document.createElement("p");
+  tips.textContent = `Propinas ${pesos(person.tips_cents)}`;
+  const owed = document.createElement("strong");
+  owed.className = "person-owed";
+  owed.textContent = `Le toca ${pesos(person.owed_cents)}`;
+  const controls = document.createElement("div");
+  controls.className = "payout-controls";
+
+  if (person.payout) {
+    const paid = document.createElement("span");
+    paid.className = "payout-status";
+    paid.textContent = `Pagado ${pesos(person.payout.amount_cents)}`;
+    const unmark = document.createElement("button");
+    unmark.type = "button";
+    unmark.textContent = "Desmarcar";
+    unmark.addEventListener("click", () =>
+      attempt(async () => {
+        await call("DELETE", `settings/payouts/${person.staff_id}?week=${week.start}`);
+        await loadWeek(week.start);
+      }),
+    );
+    controls.append(paid, unmark);
+  } else {
+    const mark = document.createElement("button");
+    mark.type = "button";
+    mark.textContent = "Marcar pagado";
+    mark.addEventListener("click", () =>
+      attempt(async () => {
+        await call("PUT", `settings/payouts/${person.staff_id}?week=${week.start}`);
+        await loadWeek(week.start);
+      }),
+    );
+    controls.append(mark);
+  }
+
+  card.append(heading, count, commission, tips, owed, controls);
+  return card;
+}
+
+function renderCharge(item) {
+  const row = document.createElement("li");
+  row.className = "card charge-item";
+  row.dataset.chargeId = item.id;
+
+  const details = document.createElement("div");
+  details.className = "stack charge-details";
+  const concept = document.createElement("strong");
+  concept.textContent = item.concept;
+  const byline = document.createElement("p");
+  byline.className = "muted";
+  byline.textContent = `${item.nickname} · ${paidAt(item.paid_at)}`;
+  const amount = document.createElement("strong");
+  amount.textContent = pesos(item.service_cents + item.tip_cents);
+  details.append(concept, byline, amount);
+
+  const actions = document.createElement("div");
+  actions.className = "charge-actions";
+  const change = actionButton("Cambiar", "change");
+  const form = document.createElement("form");
+  form.className = "stack";
+  form.hidden = true;
+  const label = document.createElement("label");
+  label.textContent = "Quién atendió";
+  const select = document.createElement("select");
+  select.name = "staff_id";
+  select.required = true;
+  select.setAttribute("aria-label", `Quién atendió en ${item.concept}`);
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.disabled = true;
+  placeholder.textContent = "Elige a alguien";
+  select.append(placeholder);
+  const activeStaff = staff.filter((person) => person.active);
+  for (const person of activeStaff) {
+    const option = document.createElement("option");
+    option.value = person.id;
+    option.textContent = person.nickname;
+    select.append(option);
+  }
+  select.value = activeStaff.some((person) => person.id === item.staff_id) ? item.staff_id : "";
+  label.append(select);
+  const save = document.createElement("button");
+  save.type = "submit";
+  save.textContent = "Guardar";
+  save.disabled = activeStaff.length === 0;
+  form.append(label, save);
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    attempt(async () => {
+      await call("PUT", `settings/charges/${item.id}/staff`, {
+        staff_id: form.elements.staff_id.value,
+      });
+      await loadWeek(week.start);
+    });
+  });
+  change.addEventListener("click", () => {
+    form.hidden = !form.hidden;
+    if (!form.hidden) select.focus();
+  });
+  actions.append(change, form);
+  row.append(details, actions);
+  return row;
+}
+
+function renderWeek() {
+  weekLabel.textContent = weekTitle(week.start, week.end);
+  weekSummary.textContent = `${week.charges} cobros · ${pesos(week.sales_cents + week.tips_cents)} con SALE`;
+  weekEmpty.hidden = week.charges !== 0;
+  peopleList.replaceChildren(...week.people.map(renderPerson));
+  chargeList.replaceChildren(...week.items.map(renderCharge));
+}
+
+async function loadWeek(start) {
+  weekLoading.hidden = false;
+  peopleList.setAttribute("aria-busy", "true");
+  chargeList.setAttribute("aria-busy", "true");
+  try {
+    const path = start ? `settings/week?start=${encodeURIComponent(start)}` : "settings/week";
+    week = await call("GET", path);
+    renderWeek();
+    previousWeek.disabled = false;
+    nextWeek.disabled = false;
+  } catch (error) {
+    retry.hidden = false;
+    throw error;
+  } finally {
+    weekLoading.hidden = true;
+    peopleList.setAttribute("aria-busy", "false");
+    chargeList.setAttribute("aria-busy", "false");
+  }
+}
 
 function input(labelText, name, value, options = {}) {
   const label = document.createElement("label");
@@ -209,6 +396,7 @@ async function refresh() {
   retry.hidden = true;
   try {
     await Promise.all([load(), loadTips()]);
+    await loadWeek();
   } catch (error) {
     retry.hidden = false;
     throw error;
@@ -219,6 +407,7 @@ async function refreshCatalog() {
   retry.hidden = true;
   try {
     await load();
+    if (week) await loadWeek(week.start);
   } catch (error) {
     retry.hidden = false;
     throw error;
@@ -271,5 +460,17 @@ tipsForm.addEventListener("submit", (event) => {
   });
 });
 
+document.querySelectorAll('input[name="merchant-view"]').forEach((radio) => {
+  radio.addEventListener("change", () => {
+    const isCut = radio.value === "cut";
+    weekView.hidden = !isCut;
+    configurationView.hidden = isCut;
+  });
+});
+
+previousWeek.addEventListener("click", () => attempt(() => loadWeek(week.prev)));
+nextWeek.addEventListener("click", () => attempt(() => loadWeek(week.next)));
 retry.addEventListener("click", () => attempt(refresh));
+previousWeek.disabled = true;
+nextWeek.disabled = true;
 attempt(refresh);

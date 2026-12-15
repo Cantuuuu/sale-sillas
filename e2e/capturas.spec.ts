@@ -39,6 +39,12 @@ async function seedCatalog(frame: Frame) {
   });
 }
 
+/** SALE's frame gives the customer and team screens their margin; outside it, add the same one. */
+const frameMargin = (page: Page) =>
+  page.evaluate(() => {
+    if (!document.body.classList.contains("merchant")) document.body.style.padding = "16px 20px";
+  });
+
 async function capture(
   page: Page,
   name: string,
@@ -48,6 +54,7 @@ async function capture(
   const url = await page.locator("iframe").getAttribute("src");
   await page.goto(String(url));
   await page.setViewportSize({ width, height: 844 });
+  await frameMargin(page);
   await prepare?.(page);
   await page.screenshot({
     path: resolve(shotsDirectory, `${name}-${width}.png`),

@@ -130,7 +130,7 @@ func TestRepeatedPaymentIsNotLoggedAsMissing(t *testing.T) {
 	}
 }
 
-func TestClosedOutsideCountsAsACashNote(t *testing.T) {
+func TestClosedOutsideCountsApartFromSALEAndCannotBeDeletedAsCash(t *testing.T) {
 	m := newModule(t)
 	install := uuid.New()
 	staffID := m.addStaff(t, install, `{"nickname":"Beto","percent":50}`)
@@ -152,7 +152,18 @@ func TestClosedOutsideCountsAsACashNote(t *testing.T) {
 	).Scan(&source, &paid, &noPayment); err != nil {
 		t.Fatal(err)
 	}
-	if source != "cash" || !paid || !noPayment {
-		t.Errorf("closed charge: source %q, paid %t, no payment %t; want a cash note with no SALE payment", source, paid, noPayment)
+	if source != "outside" || !paid || !noPayment {
+		t.Errorf("closed charge: source %q, paid %t, no payment %t; want an outside charge with no SALE payment", source, paid, noPayment)
+	}
+
+	report := readWeek(t, m, install, "")
+	if report.CashCents != 18000 || report.SaleCents != 0 || len(report.Items) != 1 || report.Items[0].Source != "outside" {
+		t.Errorf("week: cash %d, SALE %d, items %+v; want it counted apart from SALE as outside", report.CashCents, report.SaleCents, report.Items)
+	}
+	if person := personInWeek(t, report, "Beto"); person.OwedCents != 9000 {
+		t.Errorf("owed %d, want 9000", person.OwedCents)
+	}
+	if w := m.do(http.MethodDelete, "/settings/cash/"+metadata["charge_id"], ""); w.Code != http.StatusNotFound {
+		t.Errorf("deleting a charge closed outside SALE as cash: %d %s", w.Code, w.Body)
 	}
 }

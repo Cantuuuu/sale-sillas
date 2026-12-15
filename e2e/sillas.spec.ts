@@ -39,7 +39,7 @@ async function weeklyTotals(screen: FrameLocator) {
 async function personTotals(card: Locator) {
   const text = (await card.textContent()) ?? "";
   const charges = text.match(/(\d+)\s+cobros?\s+·\s+\$([\d,]+\.\d{2})/);
-  const cashCharges = text.match(/(\d+)\s+en efectivo/);
+  const cashCharges = text.match(/(\d+)\s+fuera de SALE/);
   const owed = text.match(/Le toca\s+\$([\d,]+\.\d{2})/);
   return {
     charges: Number(charges?.[1] ?? 0),

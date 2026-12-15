@@ -74,7 +74,7 @@ function renderPerson(person) {
   count.textContent = `${person.charges} ${chargeWord} · ${pesos(person.sales_cents)}`;
   const cashCount = document.createElement("p");
   cashCount.className = "muted";
-  cashCount.textContent = `${person.cash_charges} en efectivo`;
+  cashCount.textContent = `${person.cash_charges} fuera de SALE`;
   cashCount.hidden = person.cash_charges === 0;
   const commission = document.createElement("p");
   const rate =
@@ -161,10 +161,10 @@ function renderCharge(item) {
   const amount = document.createElement("strong");
   amount.textContent = pesos(item.service_cents + item.tip_cents);
   details.append(concept, byline);
-  if (item.source === "cash") {
+  if (item.source === "cash" || item.source === "outside") {
     const cashLabel = document.createElement("p");
     cashLabel.className = "cash-charge-label";
-    cashLabel.textContent = "Efectivo";
+    cashLabel.textContent = item.source === "cash" ? "Efectivo" : "Cobrado fuera de SALE";
     details.append(cashLabel);
   }
   details.append(amount);
@@ -252,7 +252,7 @@ function renderCharge(item) {
 function renderWeek() {
   weekLabel.textContent = weekTitle(week.start, week.end);
   weekSummary.textContent = `${week.charges} cobros · ${pesos(week.sale_cents)} con SALE`;
-  cashSummary.textContent = `${pesos(week.cash_cents)} anotados en efectivo`;
+  cashSummary.textContent = `${pesos(week.cash_cents)} fuera de SALE`;
   cashSummary.hidden = week.cash_cents === 0;
   cashNote.hidden = week.cash_cents === 0;
   weekEmpty.hidden = week.items.length !== 0;

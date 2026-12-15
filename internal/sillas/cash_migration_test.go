@@ -22,10 +22,15 @@ func TestCashMigrationDownRequiresNoCashRows(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// This test is about 00005; later migrations are rolled back first and reapplied at the end.
+	const cashVersion = 5
+	if _, err := provider.DownTo(t.Context(), cashVersion); err != nil {
+		t.Fatalf("roll back to the cash migration: %v", err)
+	}
 	if _, err := provider.Down(t.Context()); err != nil {
 		t.Fatalf("roll back without cash rows: %v", err)
 	}
-	if _, err := provider.Up(t.Context()); err != nil {
+	if _, err := provider.UpTo(t.Context(), cashVersion); err != nil {
 		t.Fatalf("reapply migration without cash rows: %v", err)
 	}
 
@@ -57,6 +62,6 @@ func TestCashMigrationDownRequiresNoCashRows(t *testing.T) {
 		t.Fatalf("roll back after deleting cash row: %v", err)
 	}
 	if _, err := provider.Up(t.Context()); err != nil {
-		t.Fatalf("reapply migration after deleting cash row: %v", err)
+		t.Fatalf("reapply migrations after deleting cash row: %v", err)
 	}
 }

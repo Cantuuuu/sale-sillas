@@ -21,7 +21,7 @@
   "events": { "path": "/events" },
   "stores": [
     "Apodos y porcentajes del equipo, servicios, extras y montos de propina por comercio",
-    "Cada cobro de SALE o anotado en efectivo, con quién atendió, servicio, extras, porcentaje, propina y hora; sin datos de quien paga",
+    "Cada cobro de SALE, anotado en efectivo o cerrado fuera de SALE, con quién atendió, servicio, extras, porcentaje, propina y hora; sin datos de quien paga",
     "Montos de los cortes semanales que el comercio marcó como pagados"
   ],
   "external_services": []

@@ -105,11 +105,11 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 	report.Current = currentStart.Format("2006-01-02") == date
 	if err := tx.QueryRow(ctx, `
 		SELECT
-			(count(*) FILTER (WHERE source <> 'cash'))::integer,
-			COALESCE(sum(service_cents) FILTER (WHERE source <> 'cash'), 0)::bigint,
+			(count(*) FILTER (WHERE source NOT IN ('cash', 'outside')))::integer,
+			COALESCE(sum(service_cents) FILTER (WHERE source NOT IN ('cash', 'outside')), 0)::bigint,
 			COALESCE(sum(tip_cents), 0)::bigint,
-			COALESCE(sum(service_cents + tip_cents) FILTER (WHERE source <> 'cash'), 0)::bigint,
-			COALESCE(sum(service_cents + tip_cents) FILTER (WHERE source = 'cash'), 0)::bigint
+			COALESCE(sum(service_cents + tip_cents) FILTER (WHERE source NOT IN ('cash', 'outside')), 0)::bigint,
+			COALESCE(sum(service_cents + tip_cents) FILTER (WHERE source IN ('cash', 'outside')), 0)::bigint
 		FROM charges
 		WHERE install_id = $1 AND paid_at IS NOT NULL
 			AND paid_at >= ($2::date::timestamp AT TIME ZONE 'America/Mexico_City')
@@ -122,7 +122,7 @@ func (s *Service) loadWeek(ctx context.Context, install uuid.UUID, start time.Ti
 	rows, err := tx.Query(ctx, `
 		SELECT s.id, s.nickname, s.active,
 			count(c.id)::integer,
-			(count(c.id) FILTER (WHERE c.source = 'cash'))::integer,
+			(count(c.id) FILTER (WHERE c.source IN ('cash', 'outside')))::integer,
 			COALESCE(sum(c.service_cents), 0)::bigint,
 			COALESCE(
 				array_agg(DISTINCT c.percent ORDER BY c.percent) FILTER (WHERE c.id IS NOT NULL),

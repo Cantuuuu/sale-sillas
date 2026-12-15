@@ -18,7 +18,7 @@ Quien cobra elige a la persona, el servicio y los extras. La pantalla solo propo
 
 ### Comercio
 
-En **Corte** ves las comisiones y propinas de la semana, separadas entre cobros confirmados por SALE y efectivo que anotaste tú. En **Configurar** das de alta a tu equipo, servicios, extras y propinas.
+En **Corte** ves las comisiones y propinas de la semana, separadas entre cobros confirmados por SALE y lo que pasó fuera de SALE: el efectivo que anotaste y los cobros que cerraste como "Cobrado fuera de SALE". En **Configurar** das de alta a tu equipo, servicios, extras y propinas.
 
 <p align="center">
   <img src="docs/capturas/merchant-corte-390.png" width="32%" alt="Corte semanal en un teléfono, con cobros de SALE y efectivo anotado">
@@ -30,11 +30,11 @@ En **Corte** ves las comisiones y propinas de la semana, separadas entre cobros 
 
 ## Qué guarda y qué cuenta
 
-- Guarda apodos y porcentajes del equipo, servicios, extras, montos de propina, cobros y cortes semanales marcados como pagados. También guarda los cobros en efectivo que anotes.
+- Guarda apodos y porcentajes del equipo, servicios, extras, montos de propina, cobros y cortes semanales marcados como pagados. También guarda los cobros en efectivo que anotes y los que cierres fuera de SALE.
 - No guarda datos de quien paga. No pide su celular, tarjeta ni contraseña.
 - No reparte dinero: SALE deposita los pagos en la cuenta del negocio. El corte solo te informa cuánto le toca a cada persona.
 - El corte solo cuenta los cobros hechos con este módulo. No incluye otros cobros de SALE.
-- El efectivo lo anotas tú; SALE no lo confirma. El equipo todavía no ve su día ni anota efectivo: SALE ya verifica su pase y da un identificador estable por persona, pero este módulo aún no lo guarda.
+- El efectivo lo anotas tú y los cobros fuera de SALE los cierras tú; SALE no confirma ninguno. Un cobro cerrado fuera de SALE cuenta en el corte con el servicio y la propina que se propusieron, y no se borra como el efectivo. El equipo todavía no ve su día ni anota efectivo: SALE ya verifica su pase y da un identificador estable por persona, pero este módulo aún no lo guarda.
 - [Peticiones para SALE](docs/peticiones-sale.md) resume lo que falta para ampliar esos flujos.
 
 ## Pruébalo

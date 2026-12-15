@@ -428,7 +428,7 @@ func (s *Service) MarkClosedOutside(ctx context.Context, tx pgx.Tx, closed sale.
 		return nil
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE charges SET source = 'cash', paid_at = $3
+		UPDATE charges SET source = 'outside', paid_at = $3
 		WHERE id = $1 AND install_id = $2 AND paid_at IS NULL`,
 		id, closed.InstallID, closed.PaidAt,
 	)

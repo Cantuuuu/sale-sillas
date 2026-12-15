@@ -1,0 +1,523 @@
+package sillas
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"modulo/kit/sale"
+)
+
+const (
+	maxStaff        = 30
+	maxServices     = 100
+	maxExtras       = 20
+	maxChargeExtras = 5
+	minPriceCents   = 100
+	maxPriceCents   = 2_000_000
+)
+
+var (
+	ErrInvalidStaff     = errors.New("invalid staff")
+	ErrInvalidService   = errors.New("invalid service")
+	ErrLimitReached     = errors.New("catalog limit reached")
+	ErrDuplicateStaff   = errors.New("duplicate staff nickname")
+	ErrDuplicateService = errors.New("duplicate service name")
+	ErrNotFound         = errors.New("catalog item not found")
+	ErrCatalogChanged   = errors.New("catalog item is inactive")
+	ErrInvalidCharge    = errors.New("invalid charge")
+)
+
+type Service struct {
+	db      *pgxpool.Pool
+	sale    *sale.Client
+	origins sale.Origins
+	log     *slog.Logger
+}
+
+func New(db *pgxpool.Pool, client *sale.Client, origins sale.Origins, log *slog.Logger) *Service {
+	return &Service{db: db, sale: client, origins: origins, log: log}
+}
+
+type Staff struct {
+	ID       uuid.UUID `json:"id"`
+	Nickname string    `json:"nickname"`
+	Percent  int       `json:"percent"`
+	Active   bool      `json:"active"`
+}
+
+type ServiceItem struct {
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	PriceCents int64     `json:"price_cents"`
+	Kind       string    `json:"kind"`
+	Active     bool      `json:"active"`
+}
+
+type publicStaff struct {
+	ID       uuid.UUID `json:"id"`
+	Nickname string    `json:"nickname"`
+}
+
+type publicService struct {
+	ID         uuid.UUID `json:"id"`
+	Name       string    `json:"name"`
+	PriceCents int64     `json:"price_cents"`
+}
+
+type chargeLine struct {
+	Name       string `json:"name"`
+	PriceCents int64  `json:"price_cents"`
+}
+
+type TeamCharge struct {
+	InstallID uuid.UUID   `json:"install_id"`
+	StaffID   uuid.UUID   `json:"staff_id"`
+	ServiceID uuid.UUID   `json:"service_id"`
+	ExtraIDs  []uuid.UUID `json:"extra_ids"`
+}
+
+func (s *Service) ProposeTeam(ctx context.Context, pass string, charge TeamCharge) (string, error) {
+	if charge.InstallID == uuid.Nil || charge.StaffID == uuid.Nil || charge.ServiceID == uuid.Nil || len(charge.ExtraIDs) > maxChargeExtras {
+		return "", ErrInvalidCharge
+	}
+
+	var staff Staff
+	var service ServiceItem
+	lines := make([]chargeLine, 0, 1+len(charge.ExtraIDs))
+	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			SELECT id, nickname, percent FROM staff
+			WHERE install_id = $1 AND id = $2 AND active`,
+			charge.InstallID, charge.StaffID,
+		).Scan(&staff.ID, &staff.Nickname, &staff.Percent)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrCatalogChanged
+		}
+		if err != nil {
+			return fmt.Errorf("read staff: %w", err)
+		}
+
+		err = tx.QueryRow(ctx, `
+			SELECT id, name, price_cents, kind FROM services
+			WHERE install_id = $1 AND id = $2 AND kind = 'service' AND active`,
+			charge.InstallID, charge.ServiceID,
+		).Scan(&service.ID, &service.Name, &service.PriceCents, &service.Kind)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrCatalogChanged
+		}
+		if err != nil {
+			return fmt.Errorf("read service: %w", err)
+		}
+		lines = append(lines, chargeLine{Name: service.Name, PriceCents: service.PriceCents})
+
+		seen := make(map[uuid.UUID]struct{}, len(charge.ExtraIDs))
+		for _, id := range charge.ExtraIDs {
+			if id == uuid.Nil {
+				return ErrInvalidCharge
+			}
+			if _, exists := seen[id]; exists {
+				return ErrInvalidCharge
+			}
+			seen[id] = struct{}{}
+			var extra chargeLine
+			err := tx.QueryRow(ctx, `
+				SELECT name, price_cents FROM services
+				WHERE install_id = $1 AND id = $2 AND kind = 'extra' AND active`,
+				charge.InstallID, id,
+			).Scan(&extra.Name, &extra.PriceCents)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrCatalogChanged
+			}
+			if err != nil {
+				return fmt.Errorf("read extra: %w", err)
+			}
+			lines = append(lines, extra)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+
+	var total int64
+	for _, line := range lines {
+		total += line.PriceCents
+	}
+	id := uuid.New()
+	proposalID, err := s.sale.Propose(ctx, sale.Proposal{
+		SessionToken: pass,
+		InstallID:    charge.InstallID,
+		AmountCents:  total,
+		Concept:      conceptOf(service.Name, staff.Nickname),
+		Metadata:     map[string]string{"charge_id": id.String()},
+	})
+	if err != nil {
+		return "", err
+	}
+	if _, err := s.db.Exec(ctx, `
+		INSERT INTO charges (id, install_id, staff_id, percent, lines, service_cents, source)
+		VALUES ($1, $2, $3, $4, $5, $6, 'team')`,
+		id, charge.InstallID, staff.ID, staff.Percent, lines, total,
+	); err != nil {
+		return "", fmt.Errorf("save charge: %w", err)
+	}
+	return proposalID, nil
+}
+
+func conceptOf(service, staff string) string {
+	concept := service + " · " + staff
+	if utf8.RuneCountInString(concept) <= 40 {
+		return concept
+	}
+	runes := []rune(concept)
+	return string(runes[:40])
+}
+
+func MarkPaid(ctx context.Context, tx pgx.Tx, paid sale.Payment) error {
+	id, err := uuid.Parse(paid.Metadata["charge_id"])
+	if err != nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE charges SET payment_id = $3, paid_at = $4
+		WHERE id = $1 AND install_id = $2 AND paid_at IS NULL`,
+		id, paid.InstallID, paid.PaymentID, paid.PaidAt,
+	); err != nil {
+		return fmt.Errorf("mark charge paid: %w", err)
+	}
+	return nil
+}
+
+func normalizeNickname(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if n := utf8.RuneCountInString(value); n < 1 || n > 20 {
+		return "", ErrInvalidStaff
+	}
+	return value, nil
+}
+
+func normalizeService(item ServiceItem) (ServiceItem, error) {
+	item.Name = strings.TrimSpace(item.Name)
+	if n := utf8.RuneCountInString(item.Name); n < 1 || n > 40 || item.PriceCents < minPriceCents || item.PriceCents > maxPriceCents {
+		return ServiceItem{}, ErrInvalidService
+	}
+	if item.Kind != "service" && item.Kind != "extra" {
+		return ServiceItem{}, ErrInvalidService
+	}
+	return item, nil
+}
+
+func lockInstall(ctx context.Context, tx pgx.Tx, install uuid.UUID) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", install.String())
+	return err
+}
+
+func staffNicknameTaken(ctx context.Context, tx pgx.Tx, install, except uuid.UUID, nickname string) (bool, error) {
+	var taken bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM staff
+			WHERE install_id = $1 AND id <> $2 AND active
+				AND lower(btrim(nickname)) = lower(btrim($3))
+		)`, install, except, nickname).Scan(&taken)
+	return taken, err
+}
+
+func serviceNameTaken(ctx context.Context, tx pgx.Tx, install, except uuid.UUID, kind, name string) (bool, error) {
+	var taken bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM services
+			WHERE install_id = $1 AND id <> $2 AND kind = $3 AND active
+				AND lower(btrim(name)) = lower(btrim($4))
+		)`, install, except, kind, name).Scan(&taken)
+	return taken, err
+}
+
+func (s *Service) insertStaff(ctx context.Context, install uuid.UUID, nickname string, percent int) (Staff, error) {
+	nickname, err := normalizeNickname(nickname)
+	if err != nil || percent < 0 || percent > 100 {
+		return Staff{}, ErrInvalidStaff
+	}
+	staff := Staff{ID: uuid.New(), Nickname: nickname, Percent: percent, Active: true}
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock staff catalog: %w", err)
+		}
+		taken, err := staffNicknameTaken(ctx, tx, install, staff.ID, staff.Nickname)
+		if err != nil {
+			return fmt.Errorf("check staff nickname: %w", err)
+		}
+		if taken {
+			return ErrDuplicateStaff
+		}
+		var count int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM staff WHERE install_id = $1 AND active`, install).Scan(&count); err != nil {
+			return fmt.Errorf("count staff: %w", err)
+		}
+		if count >= maxStaff {
+			return ErrLimitReached
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO staff (id, install_id, nickname, percent) VALUES ($1, $2, $3, $4)`,
+			staff.ID, install, staff.Nickname, staff.Percent,
+		)
+		return err
+	})
+	if err != nil {
+		return Staff{}, err
+	}
+	return staff, nil
+}
+
+func (s *Service) editStaffCatalog(ctx context.Context, install, id uuid.UUID, nickname string, percent int) error {
+	nickname, err := normalizeNickname(nickname)
+	if err != nil || percent < 0 || percent > 100 {
+		return ErrInvalidStaff
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock staff catalog: %w", err)
+		}
+		var active bool
+		if err := tx.QueryRow(ctx, `
+			SELECT active FROM staff WHERE install_id = $1 AND id = $2 FOR UPDATE`,
+			install, id,
+		).Scan(&active); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return fmt.Errorf("read staff: %w", err)
+		}
+		if active {
+			taken, err := staffNicknameTaken(ctx, tx, install, id, nickname)
+			if err != nil {
+				return fmt.Errorf("check staff nickname: %w", err)
+			}
+			if taken {
+				return ErrDuplicateStaff
+			}
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE staff SET nickname = $3, percent = $4
+			WHERE install_id = $1 AND id = $2`,
+			install, id, nickname, percent,
+		)
+		if err != nil {
+			return fmt.Errorf("update staff: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Service) softDeleteStaff(ctx context.Context, install, id uuid.UUID) error {
+	tag, err := s.db.Exec(ctx, `UPDATE staff SET active = false WHERE install_id = $1 AND id = $2`, install, id)
+	if err != nil {
+		return fmt.Errorf("deactivate staff: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Service) insertService(ctx context.Context, install uuid.UUID, item ServiceItem) (ServiceItem, error) {
+	item, err := normalizeService(item)
+	if err != nil {
+		return ServiceItem{}, err
+	}
+	item.ID, item.Active = uuid.New(), true
+	err = pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock service catalog: %w", err)
+		}
+		taken, err := serviceNameTaken(ctx, tx, install, item.ID, item.Kind, item.Name)
+		if err != nil {
+			return fmt.Errorf("check service name: %w", err)
+		}
+		if taken {
+			return ErrDuplicateService
+		}
+		var count int
+		if err := tx.QueryRow(ctx, `
+			SELECT count(*) FROM services WHERE install_id = $1 AND kind = $2 AND active`,
+			install, item.Kind,
+		).Scan(&count); err != nil {
+			return fmt.Errorf("count services: %w", err)
+		}
+		if count >= limitForKind(item.Kind) {
+			return ErrLimitReached
+		}
+		_, err = tx.Exec(ctx, `
+			INSERT INTO services (id, install_id, name, price_cents, kind)
+			VALUES ($1, $2, $3, $4, $5)`,
+			item.ID, install, item.Name, item.PriceCents, item.Kind,
+		)
+		return err
+	})
+	if err != nil {
+		return ServiceItem{}, err
+	}
+	return item, nil
+}
+
+func (s *Service) editServiceCatalog(ctx context.Context, install, id uuid.UUID, item ServiceItem) error {
+	item, err := normalizeService(item)
+	if err != nil {
+		return err
+	}
+	return pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
+		if err := lockInstall(ctx, tx, install); err != nil {
+			return fmt.Errorf("lock service catalog: %w", err)
+		}
+		var oldKind string
+		var active bool
+		if err := tx.QueryRow(ctx, `
+			SELECT kind, active FROM services WHERE install_id = $1 AND id = $2 FOR UPDATE`,
+			install, id,
+		).Scan(&oldKind, &active); errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return fmt.Errorf("read service: %w", err)
+		}
+		if active {
+			taken, err := serviceNameTaken(ctx, tx, install, id, item.Kind, item.Name)
+			if err != nil {
+				return fmt.Errorf("check service name: %w", err)
+			}
+			if taken {
+				return ErrDuplicateService
+			}
+		}
+		if active && oldKind != item.Kind {
+			var count int
+			if err := tx.QueryRow(ctx, `
+				SELECT count(*) FROM services
+				WHERE install_id = $1 AND kind = $2 AND active AND id <> $3`,
+				install, item.Kind, id,
+			).Scan(&count); err != nil {
+				return fmt.Errorf("count services: %w", err)
+			}
+			if count >= limitForKind(item.Kind) {
+				return ErrLimitReached
+			}
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE services SET name = $3, price_cents = $4, kind = $5
+			WHERE install_id = $1 AND id = $2`,
+			install, id, item.Name, item.PriceCents, item.Kind,
+		)
+		return err
+	})
+}
+
+func limitForKind(kind string) int {
+	if kind == "extra" {
+		return maxExtras
+	}
+	return maxServices
+}
+
+func (s *Service) softDeleteService(ctx context.Context, install, id uuid.UUID) error {
+	tag, err := s.db.Exec(ctx, `UPDATE services SET active = false WHERE install_id = $1 AND id = $2`, install, id)
+	if err != nil {
+		return fmt.Errorf("deactivate service: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Service) listStaff(ctx context.Context, install uuid.UUID) ([]Staff, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, nickname, percent, active FROM staff
+		WHERE install_id = $1 ORDER BY active DESC, nickname, id`, install)
+	if err != nil {
+		return nil, fmt.Errorf("list staff: %w", err)
+	}
+	defer rows.Close()
+	staff := make([]Staff, 0)
+	for rows.Next() {
+		var item Staff
+		if err := rows.Scan(&item.ID, &item.Nickname, &item.Percent, &item.Active); err != nil {
+			return nil, fmt.Errorf("scan staff: %w", err)
+		}
+		staff = append(staff, item)
+	}
+	return staff, rows.Err()
+}
+
+func (s *Service) listServices(ctx context.Context, install uuid.UUID) ([]ServiceItem, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, name, price_cents, kind, active FROM services
+		WHERE install_id = $1 ORDER BY active DESC, kind, name, id`, install)
+	if err != nil {
+		return nil, fmt.Errorf("list services: %w", err)
+	}
+	defer rows.Close()
+	services := make([]ServiceItem, 0)
+	for rows.Next() {
+		var item ServiceItem
+		if err := rows.Scan(&item.ID, &item.Name, &item.PriceCents, &item.Kind, &item.Active); err != nil {
+			return nil, fmt.Errorf("scan services: %w", err)
+		}
+		services = append(services, item)
+	}
+	return services, rows.Err()
+}
+
+func (s *Service) publicCatalog(ctx context.Context, install uuid.UUID) ([]publicStaff, []publicService, []publicService, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, nickname FROM staff
+		WHERE install_id = $1 AND active ORDER BY nickname, id`, install)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("list public staff: %w", err)
+	}
+	staff := make([]publicStaff, 0)
+	for rows.Next() {
+		var item publicStaff
+		if err := rows.Scan(&item.ID, &item.Nickname); err != nil {
+			rows.Close()
+			return nil, nil, nil, fmt.Errorf("scan public staff: %w", err)
+		}
+		staff = append(staff, item)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, nil, nil, fmt.Errorf("read public staff: %w", err)
+	}
+	rows.Close()
+
+	rows, err = s.db.Query(ctx, `
+		SELECT id, name, price_cents, kind FROM services
+		WHERE install_id = $1 AND active ORDER BY kind, name, id`, install)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("list public services: %w", err)
+	}
+	defer rows.Close()
+	services, extras := make([]publicService, 0), make([]publicService, 0)
+	for rows.Next() {
+		var item publicService
+		var kind string
+		if err := rows.Scan(&item.ID, &item.Name, &item.PriceCents, &kind); err != nil {
+			return nil, nil, nil, fmt.Errorf("scan public services: %w", err)
+		}
+		if kind == "extra" {
+			extras = append(extras, item)
+		} else {
+			services = append(services, item)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, fmt.Errorf("read public services: %w", err)
+	}
+	return staff, services, extras, nil
+}

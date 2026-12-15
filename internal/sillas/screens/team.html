@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es-MX">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Arma el cobro</title>
+    <link rel="stylesheet" href="/ui/sale.css" />
+    <script type="module" src="/team.js"></script>
+  </head>
+  <body data-sale-origin="{{.SaleOrigin}}">
+    <main class="stack">
+      <header class="stack">
+        <h1>Arma el cobro</h1>
+        <p class="muted">Elige a la persona y lo que hizo.</p>
+      </header>
+      <p id="empty" class="card" hidden></p>
+      <form id="team-charge" class="stack" hidden>
+        <fieldset class="stack">
+          <legend>¿Quién atendió?</legend>
+          <div id="staff" class="choices"></div>
+        </fieldset>
+        <fieldset class="stack">
+          <legend>Servicio</legend>
+          <div id="services" class="choices"></div>
+        </fieldset>
+        <fieldset id="extras-fieldset" class="stack">
+          <legend>Extras (opcional)</legend>
+          <div id="extras" class="choices"></div>
+        </fieldset>
+        <p>Total: <strong id="total">$0.00</strong></p>
+        <button id="charge" class="primary" type="submit" disabled>Cobrar</button>
+      </form>
+      <p id="problem" class="problem" role="alert" hidden></p>
+      <button id="retry" type="button" hidden>Intentar otra vez</button>
+    </main>
+  </body>
+</html>

@@ -73,7 +73,7 @@ function renderStaff() {
           nickname: form.elements.nickname.value,
           percent: Number(form.elements.percent.value),
         });
-        await refresh();
+        await refreshCatalog();
       });
     });
     edit.addEventListener("click", () => {
@@ -83,7 +83,7 @@ function renderStaff() {
       if (event.target.dataset.action === "deactivate") {
         attempt(async () => {
           await call("DELETE", `settings/staff/${item.id}`);
-          await refresh();
+          await refreshCatalog();
         });
       }
     });
@@ -150,7 +150,7 @@ function renderServices() {
           price_cents: toCents(form.elements.price.value),
           kind: form.elements.kind.value,
         });
-        await refresh();
+        await refreshCatalog();
       });
     });
     edit.addEventListener("click", () => {
@@ -160,7 +160,7 @@ function renderServices() {
       if (event.target.dataset.action === "deactivate") {
         attempt(async () => {
           await call("DELETE", `settings/services/${item.id}`);
-          await refresh();
+          await refreshCatalog();
         });
       }
     });
@@ -172,17 +172,26 @@ function renderServices() {
 async function load() {
   staffList.setAttribute("aria-busy", "true");
   serviceList.setAttribute("aria-busy", "true");
-  tipsSaved.hidden = true;
   try {
-    const [staffResult, servicesResult, tipsResult] = await Promise.all([
+    const [staffResult, servicesResult] = await Promise.all([
       call("GET", "settings/staff"),
       call("GET", "settings/services"),
-      call("GET", "settings/tips"),
     ]);
     staff = staffResult.staff;
     services = servicesResult.services;
     renderStaff();
     renderServices();
+  } finally {
+    staffList.setAttribute("aria-busy", "false");
+    serviceList.setAttribute("aria-busy", "false");
+  }
+}
+
+async function loadTips() {
+  tipsSaved.hidden = true;
+  tipsForm.setAttribute("aria-busy", "true");
+  try {
+    const tipsResult = await call("GET", "settings/tips");
     for (const [index, input] of [
       tipsForm.elements.amount1,
       tipsForm.elements.amount2,
@@ -192,12 +201,21 @@ async function load() {
       input.value = amount === undefined ? "" : String(amount / 100);
     }
   } finally {
-    staffList.setAttribute("aria-busy", "false");
-    serviceList.setAttribute("aria-busy", "false");
+    tipsForm.setAttribute("aria-busy", "false");
   }
 }
 
 async function refresh() {
+  retry.hidden = true;
+  try {
+    await Promise.all([load(), loadTips()]);
+  } catch (error) {
+    retry.hidden = false;
+    throw error;
+  }
+}
+
+async function refreshCatalog() {
   retry.hidden = true;
   try {
     await load();
@@ -216,7 +234,7 @@ staffForm.addEventListener("submit", (event) => {
     });
     staffForm.reset();
     staffForm.elements.percent.value = "0";
-    await refresh();
+    await refreshCatalog();
   });
 });
 
@@ -230,7 +248,7 @@ serviceForm.addEventListener("submit", (event) => {
     });
     serviceForm.reset();
     serviceForm.elements.kind.value = "service";
-    await refresh();
+    await refreshCatalog();
   });
 });
 
@@ -249,7 +267,6 @@ tipsForm.addEventListener("submit", (event) => {
       .filter((amount) => amount !== "")
       .map(toCents);
     await call("PUT", "settings/tips", { amounts_cents: amountsCents });
-    await refresh();
     tipsSaved.hidden = false;
   });
 });

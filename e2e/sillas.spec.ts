@@ -187,6 +187,30 @@ test("the owner adds Beto and Corte, then the team gets paid", async ({ page, br
   await payAsTeam(page);
 });
 
+test("catalog refreshes do not discard an unsaved tip draft", async ({ page }) => {
+  const settings = await openMerchantScreen(page, "sillas");
+  await waitForCatalog(settings);
+  await expect(settings.locator("#tips-form")).toHaveAttribute("aria-busy", "false");
+  await ensureTips(settings);
+
+  const activeDraft = settings.getByRole("button", { name: "Desactivar Draft", exact: true });
+  while (await activeDraft.count()) {
+    const count = await activeDraft.count();
+    await activeDraft.last().click();
+    await expect(activeDraft).toHaveCount(count - 1);
+  }
+
+  const tipAmount = settings.getByLabel("Monto 1 en pesos");
+  await tipAmount.fill("25");
+  await settings.getByLabel("Apodo", { exact: true }).fill("Draft");
+  await settings.getByLabel("Comisión (%)", { exact: true }).fill("30");
+  await settings.getByRole("button", { name: "Agregar persona" }).click();
+  await expect(activeDraft).toHaveCount(1);
+  await expect(tipAmount).toHaveValue("25");
+  await activeDraft.click();
+  await expect(activeDraft).toHaveCount(0);
+});
+
 test("the customer chooses a $20 tip and pays $200", async ({ page, browser }) => {
   const owner = await browser.newPage();
   const settings = await openMerchantScreen(owner, "sillas");
